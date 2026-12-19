@@ -835,8 +835,9 @@
     return same ? `${pretty(p.split('/')[0])} · ${t}` : t;
   }
   async function viewGraph() {
+    if (S.graph) { try { S.graph.destroy(); } catch (e) { /* already gone */ } S.graph = null; }   // re-render (2D <-> 3D): free the old graph and its toolbar first
     const main = $('#main');
-    main.innerHTML = topbar(`<div class="crumbs"><strong>Graph</strong></div><div class="spacer"></div><button class="icon-btn" data-act="g-3d" aria-label="Toggle 3D" title="2D / 3D">${I('network')}</button><button class="icon-btn" data-act="g-in" aria-label="Zoom in">${I('zoom-in')}</button><button class="icon-btn" data-act="g-out" aria-label="Zoom out">${I('zoom-out')}</button><button class="icon-btn" data-act="g-reset" aria-label="Reset view">${I('maximize')}</button>`) + `<div class="graph" id="graph"></div>`;
+    main.innerHTML = topbar(`<div class="crumbs"><strong>Graph</strong></div><div class="spacer"></div><button class="icon-btn" data-act="g-reset" aria-label="Fit all" title="Fit all">${I('maximize')}</button>`) + `<div class="graph" id="graph"></div>`;
     try {
       const d = await api('/api/graph');
       if (S.route.name !== 'graph') return;
@@ -844,11 +845,28 @@
       const set = new Set(nodes.map((n) => n.p));
       const edges = d.edges.filter(([a, b]) => set.has(a) && set.has(b));
       if (!nodes.length) { $('#graph').innerHTML = '<p class="empty">No notes to draw yet.</p>'; return; }
-      S.graph = (S.graph3d && window.Graph3D ? Graph3D : Graph).mount($('#graph'), { nodes, edges, current: S.note && S.note.p, label: graphLabel, onOpen: (p) => go(noteHash(p)) });
-      const hint = document.createElement('p');
-      hint.className = 'graph-hint';
-      hint.textContent = `${nodes.length} notes · ${edges.length} links · drag to move, scroll or pinch to zoom, tap a note to open`;
-      $('#graph').appendChild(hint);
+      // The toolbar/legend/card layer (GraphColors.ui) talks to the graph through its method API; the graph reports back through onChange.
+      let is3d = !!(S.graph3d && window.Graph3D);
+      let gui = null, lastState = null;
+      const onChange = (st) => { lastState = st; if (gui) gui.update(st); };
+      const current = S.note && S.note.p;
+      const mountOpts = { nodes, edges, current, label: graphLabel, onOpen: (p) => go(noteHash(p)), onChange };
+      let g;
+      try { g = (is3d ? Graph3D : Graph).mount($('#graph'), mountOpts); }
+      catch (e) {
+        if (!is3d) throw e;
+        // No WebGL (or 3D failed): fall back to the 2D graph instead of leaving an empty screen.
+        is3d = false; $('#graph').textContent = '';
+        toast('3D is not available on this device, showing the 2D graph.', { error: true });
+        g = Graph.mount($('#graph'), mountOpts);
+      }
+      S.graph = g;
+      if (window.GraphColors && GraphColors.ui) {
+        gui = GraphColors.ui($('#graph'), g, { nodes, edges, current, label: graphLabel, is3d, onOpen: (p) => go(noteHash(p)), onToggle3d: () => { S.graph3d = !S.graph3d; store.set('graph3d', S.graph3d); renderRoute(); } });
+        if (lastState) gui.update(lastState);
+        const destroy = g.destroy;
+        g.destroy = function () { gui.destroy(); return destroy && destroy.apply(this, arguments); };
+      }
     } catch (e) { toast(e.message, { error: true }); }
   }
 

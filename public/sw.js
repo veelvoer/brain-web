@@ -1,5 +1,5 @@
 // Network-first app shell cache; API calls are never cached.
-const CACHE = 'brain-shell-v2';
+const CACHE = 'brain-shell-v3';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', (e) => {

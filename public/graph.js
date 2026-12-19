@@ -1,105 +1,129 @@
 'use strict';
-// Force-directed note graph on a canvas. Colors come from CSS tokens.
+// 2D note graph on a canvas: fixed folder layout, folder "bubbles" when far out, notes and names when you zoom in.
+// Everything that moves is eased (camera, hover, fades, filters). Colors come from CSS tokens, so dark and light both work.
 (function () {
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+  const easeIO = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+  const easeBack = (t) => { const c1 = 1.4, c3 = c1 + 1, u = t - 1; return 1 + c3 * u * u * u + c1 * u * u; };
+
   function mount(host, opts) {
     const { edges, current, label, onOpen } = opts;
+    const onChange = typeof opts.onChange === 'function' ? opts.onChange : null;
+    const GC = window.GraphColors || {};
     // Same layout every time: fixed node order and a seeded random generator.
     const nodes = [...opts.nodes].sort((a, b) => (a.p < b.p ? -1 : a.p > b.p ? 1 : 0));
-    let seed = 12345;
-    const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
     const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const touchDevice = GC.isTouch ? GC.isTouch() : ('ontouchstart' in window);
     const canvas = document.createElement('canvas');
     canvas.className = 'graph-canvas';
+    canvas.tabIndex = 0;
+    canvas.setAttribute('role', 'application');
+    const A11Y = 'Notes graph. Tab moves between notes, Enter opens the note, arrow keys move the map, plus and minus zoom.';
+    canvas.setAttribute('aria-label', A11Y);
+    canvas.style.outline = 'none';
     host.appendChild(canvas);
     const ctx = canvas.getContext('2d');
     const probe = document.createElement('span');
     probe.hidden = true;
     host.appendChild(probe);
     const color = (v) => { probe.style.color = `var(${v})`; return getComputedStyle(probe).color; };
-    let C = {};
-    const readColors = () => { C = { text: color('--text'), muted: color('--muted'), accent: color('--accent'), line: color('--line'), bg: color('--bg'), font: getComputedStyle(host).fontFamily }; };
-    readColors();
+    let C = {}, dark = true;
 
+    // ---------- data ----------
     const idx = new Map();
     const N = nodes.map((n, i) => {
-      const a = (i / Math.max(1, nodes.length)) * Math.PI * 2;
-      const r = 60 + (i % 7) * 18;
-      const o = { id: n.p, label: label(n.p), x: Math.cos(a) * r, y: Math.sin(a) * r, vx: 0, vy: 0, deg: 0, fixed: false };
+      const o = { id: n.p, label: label(n.p), x: 0, y: 0, hx: 0, hy: 0, svx: 0, svy: 0, deg: 0, fixed: false, back: false,
+        hv: 0, vis: 1, visT: 1, ds: 0, dsT: 0, dh: 0, dhT: 0, la: 0, laT: 0, ent: 0, delay: 0, match: true, al: 1, i,
+        sx: 0, sy: 0, sr: 0, on: false, nb: [] };
+      o.low = (o.label + ' ' + n.p).toLowerCase();
       idx.set(n.p, o);
       return o;
     });
     const L = [];
     for (const [a, b] of edges) {
       const s = idx.get(a), t = idx.get(b);
-      if (s && t) { L.push({ s, t }); s.deg++; t.deg++; }
+      if (s && t && s !== t) { const e = { s, t, h: 0, hT: 0, x: s.ci !== t.ci }; L.push(e); s.deg++; t.deg++; s.nb.push(t); t.nb.push(s); }
     }
     for (const n of N) n.r = 4 + Math.min(8, Math.sqrt(n.deg) * 2.2);
+    // Importance 0..1 (most linked = 1): decides which names appear first when zooming in.
+    {
+      const byImp = [...N].sort((a, b) => b.deg - a.deg || (a.id < b.id ? -1 : 1));
+      byImp.forEach((n, i) => { n.imp = N.length > 1 ? 1 - i / (N.length - 1) : 1; });
+    }
 
-    // Folders are clusters: each one gets a color and a label. Notes in the same folder repel less, so the cluster stays together.
-    const topOf = (p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');   // the note's folder path: each folder is its own cluster
-    const clusters = [...new Set(N.map((n) => topOf(n.id)))];
-    const clusterIdx = new Map(clusters.map((c, i) => [c, i]));
-    // Colors are fixed per area (see graphcolors.js), so they are the same every time.
-    for (const n of N) { n.ci = clusterIdx.get(topOf(n.id)); n.c = GraphColors.folderColor(topOf(n.id)); }
-    GraphColors.legend(host, N.map((n) => n.id));
+    // Folders are clusters: each one gets a color, a bubble and a name.
+    const topOf = (p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
+    const dirs = [...new Set(N.map((n) => topOf(n.id)))];
+    const dirIdx = new Map(dirs.map((c, i) => [c, i]));
+    const areaOf = (p) => (GC.area ? GC.area(p).key : (p.includes('/') ? p.split('/')[0] : ''));
+    const folderColor = (d) => (GC.folderColor ? GC.folderColor(d) : '#7aa2f7');
+    for (const n of N) { n.ci = dirIdx.get(topOf(n.id)); n.c = folderColor(topOf(n.id)); n.area = areaOf(n.id); }
+    if (GC.legend) { try { GC.legend(host, N.map((n) => n.id)); } catch { /* legend is optional */ } }
     const tidy = (x) => x.replace(/^\d+_/, '').replace(/^_+/, '').replace(/_/g, ' ').trim();
     const lastName = (dir) => tidy(dir.split('/').pop());
-    const dupes = new Set(clusters.filter((c, i) => c && clusters.some((d, j) => j !== i && d && lastName(d) === lastName(c))).map(lastName));
-    // Two folders with the same name (Hearth/Reference, Oxide/Reference) get their parent's name in front.
+    const dupes = new Set(dirs.filter((c, i) => c && dirs.some((d, j) => j !== i && d && lastName(d) === lastName(c))).map(lastName));
     const clusterName = (dir) => {
       if (!dir) return 'Start';
       const parts = dir.split('/');
       return dupes.has(lastName(dir)) && parts.length > 1 ? tidy(parts[parts.length - 2]) + ' / ' + lastName(dir) : lastName(dir);
     };
-    const centroids = () => {
-      const cen = clusters.map(() => ({ x: 0, y: 0, n: 0 }));
-      for (const n of N) { const c = cen[n.ci]; c.x += n.x; c.y += n.y; c.n++; }
-      for (const c of cen) if (c.n) { c.x /= c.n; c.y /= c.n; }
-      return cen;
-    };
+    const CL = dirs.map((d, ci) => ({ ci, dir: d, name: clusterName(d), ms: N.filter((n) => n.ci === ci), col: folderColor(d), area: areaOf(d ? d + '/x' : 'x'),
+      cx: 0, cy: 0, R: 0, topY: 0, al: 1, ent: 0, delay: 0, cm: 1, cmT: 1, lm: 1, fa: 1, faT: 1, order: 0, on: false }));
+    const clusterOrder = [...CL.keys()].sort((a, b) => CL[b].ms.length - CL[a].ms.length);
 
-
-    // Zoom range: from a small map of the whole vault (0.05x) to one note filling the screen (8x).
+    // ---------- state ----------
     const KMIN = 0.05, KMAX = 8;
-    const clampK = (k) => Math.max(KMIN, Math.min(KMAX, k));
-    let W = 0, H = 0, dpr = 1, hover = null, cur = current, raf = 0, dirty = true, laidOut = false, touched = false, fitK = 1, lastTs = 0;
+    const clampK = (k) => clamp(k, KMIN, KMAX);
+    let W = 0, H = 0, dpr = 1, hover = null, cur = current, sel = null, kb = null, raf = 0, dirty = true, laidOut = false, touched = false, fitK = 1, lastTs = 0;
+    let labelMode = 'auto', linksVisible = true, linkA = 1, highlightMode = 'neighbors', hlNode = null, hlSet = null, hlAmt = 0;
+    let filter = null, search = '', needMore = false, lastSig = '', destroyed = false;
+    let entStart = 0, pulseUntil = 0, mmA = 0, mmRect = null;
     const view = { x: 0, y: 0, k: 1 };
-    let goal = null;          // animated target: { k, x, y, anchor: { ax, ay, wx, wy } | null }
+    let goal = null;       // exponential ease: { k, x, y, anchor } (wheel zoom, keys)
+    let tween = null;      // timed fly-to: { t0, dur, k0, x0, y0, k1, x1, y1 }
+    let inertia = null;    // { vx, vy } in px per second after a flick
     let bbox = { x0: 0, x1: 0, y0: 0, y1: 0 };
-    const members = clusters.map((c, ci) => N.filter((n) => n.ci === ci));
-    const clusterOrder = [...clusters.keys()].sort((a, b) => members[b].length - members[a].length);
-    let labelBoxes = [];      // cluster labels drawn last frame, so a click or tap on one can zoom to that folder
-    const touchDevice = GraphColors.isTouch();
+    let labelBoxes = [];
 
-    function resize() {
-      const r = host.getBoundingClientRect();
-      dpr = window.devicePixelRatio || 1;
-      W = Math.max(1, r.width); H = Math.max(1, r.height);
-      canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
-      canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
-      if (laidOut && !touched) fit(false);
-      dirty = true; kick();
+    // ---------- colors ----------
+    const rgbCache = new Map();
+    function toRGB(str) {
+      let v = rgbCache.get(str);
+      if (v) return v;
+      ctx.fillStyle = '#000'; ctx.fillStyle = str;
+      const s = ctx.fillStyle;
+      if (s[0] === '#') v = [parseInt(s.slice(1, 3), 16), parseInt(s.slice(3, 5), 16), parseInt(s.slice(5, 7), 16)];
+      else { const m = s.match(/[\d.]+/g) || [0, 0, 0]; v = [+m[0], +m[1], +m[2]]; }
+      rgbCache.set(str, v);
+      return v;
     }
-    const ro = new ResizeObserver(resize);
-    ro.observe(host);
+    const shade = (str, f) => { const [r, g, b] = toRGB(str); return `rgb(${Math.round(r * f)}, ${Math.round(g * f)}, ${Math.round(b * f)})`; };
+    function readColors() {
+      C = { text: color('--text'), muted: color('--muted'), accent: color('--accent'), line: color('--line'), bg: color('--bg'), font: getComputedStyle(host).fontFamily };
+      const [r, g, b] = toRGB(C.bg);
+      dark = (0.2126 * r + 0.7152 * g + 0.0722 * b) < 128;
+      for (const n of N) n.cd = dark ? n.c : shade(n.c, 0.82);
+      for (const c of CL) { c.cd = dark ? c.col : shade(c.col, 0.82); c.ct = dark ? c.col : shade(c.col, 0.62); }
+      for (const k of Object.keys(unit)) delete unit[k];
+      wrapCache.clear(); sprites.clear();
+    }
+    const unit = {}, wrapCache = new Map(), sprites = new Map();
 
-    // Fixed, tidy layout: every folder is a round group (most connected note in the middle, the rest in a spiral).
-    // Groups are packed in neat rows, biggest first. Same result every time.
+    // ---------- layout (unchanged idea: round folder groups packed in rows) ----------
+    const pads = () => (GC.pads ? GC.pads(W) : { top: 30, bottom: 30, nav: false });
     function layoutFixed() {
       const SP = 104, GAP = 70;
-      const groups = clusters.map((c, ci) => ({ ci, c, items: N.filter((n) => n.ci === ci).sort((a, b) => b.deg - a.deg || (a.id < b.id ? -1 : 1)) }));
+      const groups = CL.map((c) => ({ ci: c.ci, c: c.dir, items: [...c.ms].sort((a, b) => b.deg - a.deg || (a.id < b.id ? -1 : 1)) }));
       for (const g of groups) {
-        g.items.forEach((n, i) => {
-          const rr = SP * Math.sqrt(i), a = i * 2.399963;
-          n.x = Math.cos(a) * rr; n.y = Math.sin(a) * rr;
-        });
+        g.items.forEach((n, i) => { const rr = SP * Math.sqrt(i), a = i * 2.399963; n.x = Math.cos(a) * rr; n.y = Math.sin(a) * rr; });
         g.R = SP * Math.sqrt(Math.max(1, g.items.length - 0.5)) * 0.8 + 45;
       }
-      // Folders of the same area sit next to each other (same color), areas in the same order every time; inside an area the biggest folder comes first.
-      const areaRank = (c) => { const k = GraphColors.area(c ? c + '/x' : 'x').key; return k === '' ? -1 : parseInt(k, 10) || 99; };
+      const areaRank = (c) => { const k = areaOf(c ? c + '/x' : 'x'); return k === '' ? -1 : parseInt(k, 10) || 99; };
       groups.sort((a, b) => areaRank(a.c) - areaRank(b.c) || b.items.length - a.items.length || (a.c < b.c ? -1 : 1));
+      groups.forEach((g, i) => { CL[g.ci].order = i; });
       const area = groups.reduce((t, g) => t + (2 * g.R + GAP) * (2 * g.R + GAP), 0);
-      // Row width follows the screen shape: wide on a computer, narrow (so the graph grows downwards) on a phone.
       const aspect = Math.min(2, Math.max(0.45, W / Math.max(1, H)));
       const rowW = Math.max(520, Math.sqrt(area * aspect) * 1.25);
       const rows = []; let row = { gs: [], w: 0, h: 0 };
@@ -114,6 +138,7 @@
         let x = -r.w / 2;
         for (const g of r.gs) {
           const cx = x + Math.max(2 * g.R + GAP, 210) / 2, cy = y + r.h / 2;
+          CL[g.ci].gx = cx; CL[g.ci].gy = cy;
           for (const n of g.items) { n.x += cx; n.y += cy; }
           x += Math.max(2 * g.R + GAP, 210);
         }
@@ -122,14 +147,26 @@
       let sx = 0, sy = 0; for (const n of N) { sx += n.x; sy += n.y; }
       sx /= N.length; sy /= N.length;
       for (const n of N) { n.x -= sx; n.y -= sy; n.hx = n.x; n.hy = n.y; }   // home position: a dragged note springs back here
+      // Bubble geometry from the home positions.
+      for (const c of CL) {
+        if (!c.ms.length) continue;
+        let top = 1e9;
+        for (const n of c.ms) top = Math.min(top, n.hy);
+        c.cx = c.gx - sx; c.cy = c.gy - sy; c.topY = top;   // the bubble is centered on its group
+        let R = 0; for (const n of c.ms) R = Math.max(R, Math.hypot(n.hx - c.cx, n.hy - c.cy) + n.r);
+        c.R = R + 16;
+      }
+      // Entrance order: folders appear one after another (biggest first), 600 ms in total.
+      const nc = Math.max(1, clusterOrder.length - 1);
+      clusterOrder.forEach((ci, rank) => { CL[ci].delay = (rank / nc) * 230; CL[ci].ms.forEach((n, i) => { n.delay = CL[ci].delay + Math.min(50, i * 5); }); });
+      reading = [...N].sort((a, b) => CL[a.ci].order - CL[b.ci].order || b.deg - a.deg || (a.id < b.id ? -1 : 1));
     }
-    const toScreen = (n) => ({ x: W / 2 + view.x + n.x * view.k, y: H / 2 + view.y + n.y * view.k });
-    const neighbors = (n) => { const s = new Set([n]); for (const { s: a, t: b } of L) { if (a === n) s.add(b); if (b === n) s.add(a); } return s; };
-    // Ball size follows the zoom (small when far out, big when you fly in close).
-    const radiusOf = (n) => n.r * Math.max(0.45, Math.min(3.2, Math.pow(view.k, 0.7)));
-    const padB = () => GraphColors.pads(W).bottom, padT = () => GraphColors.pads(W).top;   // room for the hint line and the bottom nav on a phone
+    let reading = [];
 
-    // Keep the map from being lost: some part of it always stays on screen.
+    const toScreen = (n) => ({ x: W / 2 + view.x + n.x * view.k, y: H / 2 + view.y + n.y * view.k });
+    const rScale = () => clamp(Math.pow(view.k, 0.7), 0.45, 3.2);
+    const baseR = (n) => n.r * rScale();
+
     function clampView() {
       const m = Math.min(70, W * 0.2, H * 0.2), k = view.k;
       const sx0 = W / 2 + view.x + bbox.x0 * k, sx1 = W / 2 + view.x + bbox.x1 * k;
@@ -138,146 +175,188 @@
       if (sy1 < m) view.y += m - sy1; else if (sy0 > H - m) view.y -= sy0 - (H - m);
     }
 
-    const twAll = new Map();   // measureText cache, one table per font (a font change per frame would otherwise throw it away)
-    let tw = {};
-    const measure = (t) => (tw[t] !== undefined ? tw[t] : (tw[t] = ctx.measureText(t).width));
-    const useFont = (f) => { ctx.font = f; tw = twAll.get(f) || (twAll.set(f, {}), twAll.get(f)); if (twAll.size > 60) twAll.clear(); };
+    function resize() {
+      const r = host.getBoundingClientRect();
+      dpr = window.devicePixelRatio || 1;
+      const nw = Math.max(1, r.width), nh = Math.max(1, r.height);
+      if (laidOut && touched && W) { view.x += 0; }   // the center stays where it is
+      W = nw; H = nh;
+      canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+      canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
+      if (laidOut) { fitK = fitTarget().k; if (!touched) fit(false); }
+      dirty = true; kick();
+    }
+    const ro = new ResizeObserver(resize);
+    ro.observe(host);
 
-    function draw() {
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, W, H);
-      const k = view.k;
-      const near = hover ? neighbors(hover) : null;
-      const ox = W / 2 + view.x, oy = H / 2 + view.y;
-      // Edges: one batched path when nothing is hovered (fast), the pointed note's links highlighted otherwise.
-      ctx.lineWidth = 1;
-      ctx.strokeStyle = C.line;
-      ctx.globalAlpha = near ? 0.1 : Math.min(0.4, 0.15 + k * 0.5);
-      ctx.beginPath();
-      for (const { s, t } of L) {
-        const ax = ox + s.x * k, ay = oy + s.y * k, bx = ox + t.x * k, by = oy + t.y * k;
-        if ((ax < -20 && bx < -20) || (ax > W + 20 && bx > W + 20) || (ay < -20 && by < -20) || (ay > H + 20 && by > H + 20)) continue;
-        ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
-      }
-      ctx.stroke();
-      if (near) {
-        ctx.globalAlpha = 0.9; ctx.strokeStyle = C.text; ctx.beginPath();
-        for (const { s, t } of L) if (s === hover || t === hover) { const a = toScreen(s), b = toScreen(t); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); }
-        ctx.stroke();
-      }
-      // Balls.
-      const labels = [];
-      for (const n of N) {
-        const p = toScreen(n), r = radiusOf(n);
-        if (p.x < -r - 80 || p.x > W + r + 80 || p.y < -r - 40 || p.y > H + r + 60) continue;
-        const isCur = n.id === cur, dim = near && !near.has(n);
-        ctx.globalAlpha = dim ? 0.2 : 1;
-        ctx.fillStyle = isCur ? C.accent : n === hover ? C.text : n.c;
-        ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill();
-        if (isCur) { ctx.globalAlpha = 0.5; ctx.strokeStyle = C.accent; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(p.x, p.y, r + 4, 0, Math.PI * 2); ctx.stroke(); ctx.lineWidth = 1; }
-        if (!dim) labels.push({ n, p, r, pri: n === hover ? 4 : isCur ? 3 : near && near.has(n) ? 2 : 0 });
-      }
+    // ---------- camera ----------
+    function fitTarget() {
+      const p = pads();
+      const w = Math.max(60, bbox.x1 - bbox.x0) + 260, h = Math.max(60, bbox.y1 - bbox.y0) + 120;
+      const k = clamp(Math.min(W / w, (H - p.bottom - p.top) / h), KMIN, 2);
+      return { k, x: -((bbox.x0 + bbox.x1) / 2) * k, y: -((bbox.y0 + bbox.y1) / 2) * k + (p.top - p.bottom) / 2 };
+    }
+    // Fly the camera to a view {k, x, y}: eased in and out. Pans at a constant on-screen speed while zooming, like a map app.
+    function flyTo(t, dur) {
+      inertia = null; goal = null; touched = true;
+      const k1 = clampK(t.k);
+      const d = Math.hypot(t.x / k1 - view.x / view.k, t.y / k1 - view.y / view.k) * Math.min(k1, view.k);
+      if (dur === undefined) dur = clamp(380 + Math.abs(Math.log(k1 / view.k)) * 200 + Math.min(500, d * 0.35), 380, 1100);
+      if (reduce || dur <= 0) { tween = null; view.k = k1; view.x = t.x; view.y = t.y; clampView(); dirty = true; kick(); return; }
+      tween = { t0: performance.now(), dur, k0: view.k, x0: view.x, y0: view.y, k1, x1: t.x, y1: t.y };
+      kick();
+    }
+    function fit(animate = true) {
+      if (!N.length) return;
+      const t = fitTarget();
+      fitK = t.k;
+      if (animate) { flyTo(t); touched = false; } else { tween = null; goal = null; inertia = null; view.k = t.k; view.x = t.x; view.y = t.y; dirty = true; kick(); }
+    }
+    function zoomAt(f, ax, ay) {
+      touched = true; tween = null; inertia = null;
+      const k0 = goal ? goal.k : view.k, k1 = clampK(k0 * f);
+      const wx = (ax - W / 2 - view.x) / view.k, wy = (ay - H / 2 - view.y) / view.k;
+      goal = { k: k1, anchor: { ax, ay, wx, wy } };
+      kick();
+    }
+    function panBy(dx, dy) {
+      touched = true; tween = null; inertia = null;
+      const b = goal && !goal.anchor ? goal : view;
+      goal = { k: goal ? goal.k : view.k, x: b.x + dx, y: b.y + dy, anchor: null };
+      kick();
+    }
+    // The view that shows a world rectangle with some screen padding around it.
+    function viewForRect(x0, y0, x1, y1, padX, padY, maxK, minK, extraB = 0) {
+      const p = pads(); p.bottom += extraB;
+      const w = Math.max(60, x1 - x0), h = Math.max(60, y1 - y0);
+      let k = Math.min(maxK, (W - 2 * padX) / w, (H - p.top - p.bottom - 2 * padY) / h);
+      k = clampK(Math.max(k, minK || KMIN));
+      return { k, x: -((x0 + x1) / 2) * k, y: -((y0 + y1) / 2) * k + (p.top - p.bottom) / 2 };
+    }
+    function rectOf(list) {
+      let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+      for (const n of list) { x0 = Math.min(x0, n.hx); x1 = Math.max(x1, n.hx); y0 = Math.min(y0, n.hy); y1 = Math.max(y1, n.hy); }
+      return { x0, y0, x1, y1 };
+    }
+    function focusCluster(ci) {
+      const c = CL[ci];
+      if (!c || !c.ms.length) return;
+      const r = rectOf(c.ms);
+      flyTo(viewForRect(r.x0, r.y0, r.x1, r.y1, 70, 80, 4, fitK * 1.6));
+    }
+    function focusNodeObj(n, select = true) {
+      if (!n) return;
+      const list = [n, ...n.nb.filter((m) => m.visT > 0)];
+      const r = rectOf(list);
+      const iso = list.length === 1;
+      const eb = Math.min(150, H * 0.2);   // the note card at the bottom must not hide the note
+      const v = viewForRect(r.x0, r.y0, r.x1, r.y1, 90, 80, iso ? 2.4 : 3.2, Math.min(fitK * 1.5, 2.2), eb);
+      if (iso) { v.x = -n.hx * v.k; v.y = -n.hy * v.k + (pads().top - pads().bottom - eb) / 2; }
+      flyTo(v);
+      if (select) { sel = n; setHl(); pulse(); }
+    }
+    const pulse = () => { pulseUntil = performance.now() + (reduce ? 0 : 8000); };
 
-      // ---- Folder names (cluster labels): always visible at every zoom. They are placed first, so note names make room for them.
-      // Big folders claim their spot first; a name that would sit on a ball or another folder name moves up a little.
-      const cfs = Math.max(11, Math.min(20, 10 + 7 * Math.sqrt(k)));
-      useFont(`700 ${cfs}px ${C.font}`);
-      labelBoxes = [];
-      const cl = [], taken = labels.map((lb) => ({ x0: lb.p.x - lb.r - 1, y0: lb.p.y - lb.r - 1, x1: lb.p.x + lb.r + 1, y1: lb.p.y + lb.r + 1 }));
-      const hit = (b, list) => list.some((t) => b.x0 < t.x1 && b.x1 > t.x0 && b.y0 < t.y1 && b.y1 > t.y0);
-      for (const ci of clusterOrder) {
-        const ms = members[ci];
-        if (!ms.length) continue;
-        let sx = 0, topN = ms[0], x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
-        for (const n of ms) { sx += n.x; if (n.y < topN.y) topN = n; x0 = Math.min(x0, n.x); x1 = Math.max(x1, n.x); y0 = Math.min(y0, n.y); y1 = Math.max(y1, n.y); }
-        const bx0 = ox + x0 * k, bx1 = ox + x1 * k, by0 = oy + y0 * k, by1 = oy + y1 * k;
-        if (bx1 < -40 || bx0 > W + 40 || by1 < -10 || by0 > H + 40) continue;   // folder not on screen
-        const text = clusterName(clusters[ci]), w = measure(text);
-        let px = ox + (sx / ms.length) * k;
-        let py = oy + topN.y * k - radiusOf(topN) - 12;
-        px = Math.min(Math.max(px, w / 2 + 8), W - w / 2 - 8);
-        if (py < 30 && by1 > 50) py = 30;                 // a big folder you zoomed into keeps its name at the top of the screen
-        const mk = (x, y) => ({ x0: x - w / 2 - 4, x1: x + w / 2 + 4, y0: y - cfs - 2, y1: y + 5 });
-        // Try the natural spot, then a little to the side, then higher up.
-        let box = null, nx = px;
-        search: for (let row = 0; row < 4; row++) {
-          for (const dx of [0, -0.55, 0.55]) {
-            const x = Math.min(Math.max(px + dx * w, w / 2 + 8), W - w / 2 - 8), y = py - row * (cfs + 4), b = mk(x, y);
-            if (!hit(b, taken)) { box = b; nx = x; py = y; break search; }
-          }
-        }
-        px = nx;
-        if (!box) box = mk(px, py);   // no free spot: still show the name
-        taken.push(box);
-        cl.push({ ci, text, px, py, box });
+    // ---------- highlight / filter / search ----------
+    function setHl() {
+      hlNode = hover || kb || sel || null;
+      hlSet = hlNode && highlightMode === 'neighbors' ? new Set([hlNode, ...hlNode.nb]) : null;
+      for (const n of N) { n.dhT = hlSet && !hlSet.has(n) ? 1 : 0; n.hvT = n === hover ? 1 : (n === sel || n === kb) ? 0.6 : 0; }
+      for (const e of L) e.hT = hlSet && (e.s === hlNode || e.t === hlNode) ? 1 : 0;
+      dirty = true; kick();
+    }
+    function applyFilter() {
+      for (const n of N) n.visT = !filter || filter.has(n.area) ? 1 : 0;
+      if (sel && sel.visT === 0) sel = null;
+      if (kb && kb.visT === 0) kb = null;
+      if (hover && hover.visT === 0) hover = null;
+      setHl();
+    }
+    function applySearch() {
+      const q = search;
+      for (const n of N) { n.match = !q || n.low.includes(q); n.dsT = n.match ? 0 : 1; }
+      for (const c of CL) c.cmT = !q || c.ms.some((n) => n.match) || c.name.toLowerCase().includes(q) ? 1 : 0.3;
+      dirty = true; kick();
+    }
+    const visibleNodes = () => N.filter((n) => n.visT > 0 && (!search || n.match));
+
+    // ---------- text helpers ----------
+    const sn = (v) => Math.round(v * dpr) / dpr;
+    function uw(text, wt) {
+      const key = wt + text;
+      let v = unit[key];
+      if (v === undefined) { ctx.font = `${wt} 100px ${C.font}`; v = unit[key] = ctx.measureText(text).width / 100; }
+      return v;
+    }
+    function wrap(text, fs, wide) {
+      const key = fs + (wide ? 'w|' : '|') + text;
+      let out = wrapCache.get(key);
+      if (out) return out;
+      const maxW = fs * (wide ? 13 : 8.5), m = (t) => uw(t, 500) * fs;
+      if (m(text) <= maxW) out = [text];
+      else {
+        const words = text.split(' '); let l1 = '';
+        while (words.length > 1 && m((l1 ? l1 + ' ' : '') + words[0]) <= maxW) l1 += (l1 ? ' ' : '') + words.shift();
+        let l2 = words.join(' ');
+        if (!l1) { l1 = l2.slice(0, 14); l2 = l2.slice(14); }
+        while (m(l2) > maxW && l2.length > 2) l2 = l2.slice(0, -2) + '…';
+        out = [l1, l2];
       }
-      // ---- Note names.
-      // Every name stays directly under its own ball, centered. Long names wrap to two lines. The text size follows the zoom a little.
-      // Far out, the names of small notes fade away; a name that would sit on top of a more important one is skipped.
-      const fs = Math.max(touchDevice ? 10 : 9, Math.min(20, 12.5 + 3.5 * Math.log2(k)));
-      useFont(`500 ${fs}px ${C.font}`);
-      const fade = Math.max(0, Math.min(1, (k - 0.1) / 0.1));
-      const maxW = fs * 8.5;
-      const wrapCache = {};
-      const wrap = (text) => {
-        if (wrapCache[text]) return wrapCache[text];
-        let out;
-        if (measure(text) <= maxW) out = [text];
-        else {
-          const words = text.split(' '); let l1 = '';
-          while (words.length > 1 && measure((l1 ? l1 + ' ' : '') + words[0]) <= maxW) l1 += (l1 ? ' ' : '') + words.shift();
-          let l2 = words.join(' ');
-          if (!l1) { l1 = l2.slice(0, 14); l2 = l2.slice(14); }
-          while (measure(l2) > maxW && l2.length > 2) l2 = l2.slice(0, -2) + '…';
-          out = [l1, l2];
-        }
-        return (wrapCache[text] = out);
-      };
-      const boxes = cl.map((c) => ({ x0: c.box.x0, y0: c.box.y0, x1: c.box.x1, y1: c.box.y1 })), shown = [];
-      labels.sort((a, b) => b.pri - a.pri || b.n.deg - a.n.deg);   // important names claim their space first
-      for (const lb of labels) {
-        if (lb.pri < 2 && fade <= 0) continue;
-        const lines = wrap(lb.n.label);
-        const w = Math.max(...lines.map(measure)), h = lines.length * (fs + 2);
-        const b = { x0: lb.p.x - w / 2 - 2, y0: lb.p.y + lb.r + 1, x1: lb.p.x + w / 2 + 2, y1: lb.p.y + lb.r + h + 3 };
-        if (b.x1 < 0 || b.x0 > W || b.y1 < 0 || b.y0 > H) continue;
-        if (lb.pri < 2 && (hit(b, boxes.slice(0, cl.length)) || (k < 1.3 && hit(b, boxes)))) continue;
-        boxes.push(b);
-        shown.push({ lb, lines });
-      }
-      ctx.textAlign = 'center';
-      ctx.lineJoin = 'round'; ctx.lineWidth = 3; ctx.strokeStyle = C.bg; ctx.fillStyle = C.text;
-      for (let i = shown.length - 1; i >= 0; i--) {   // the focused name is drawn last, on top
-        const { lb, lines } = shown[i];
-        ctx.globalAlpha = lb.pri >= 2 ? 1 : 0.92 * fade;
-        lines.forEach((t, j) => {
-          const y = lb.p.y + lb.r + fs + 2 + j * (fs + 2);
-          ctx.strokeText(t, lb.p.x, y);
-          ctx.fillText(t, lb.p.x, y);
-        });
-      }
-      // ---- Draw the folder names on top.
-      useFont(`700 ${cfs}px ${C.font}`);
-      for (const c of cl) {
-        labelBoxes.push({ ci: c.ci, ...c.box });
-        ctx.globalAlpha = 1;
-        ctx.lineWidth = 4; ctx.strokeStyle = C.bg; ctx.strokeText(c.text, c.px, c.py);
-        ctx.globalAlpha = 0.95; ctx.fillStyle = GraphColors.folderColor(clusters[c.ci]); ctx.fillText(c.text, c.px, c.py);
-      }
-      ctx.globalAlpha = 1;
-      ui.setLevel((k / fitK) * 100);
+      if (wrapCache.size > 3000) wrapCache.clear();
+      wrapCache.set(key, out);
+      return out;
     }
 
-    function frame(ts) {
-      raf = 0;
-      const dt = lastTs ? Math.min(0.05, (ts - lastTs) / 1000) : 0.016;
-      lastTs = ts;
+    // Text with its halo is drawn once into a small bitmap and then stamped: far cheaper than strokeText every frame, and crisp on high-DPI screens.
+    // Sprites are made at a few fixed sizes (a ladder) and scaled a little when stamped, so zooming never makes hundreds of new bitmaps.
+    const ladder = (ls, v) => { for (const x of ls) if (x >= v - 0.01) return x; return ls[ls.length - 1]; };
+    const NOTE_L = [9.5, 10.5, 11.5, 12.5, 14, 16, 18, 20], FOLD_L = [10, 12, 14.5, 17.5, 21, 25, 30, 36];
+    let spriteBudget = 60;
+    function sprite(lines, size, wt, fill, halo) {
+      const key = wt + '|' + size + '|' + fill + '|' + halo + '|' + dpr + '|' + lines.join('\n');
+      let sp = sprites.get(key);
+      if (sp) return sp;
+      if (spriteBudget <= 0) { needMore = true; return null; }   // too many new bitmaps this frame: the rest follows next frame
+      spriteBudget--;
+      if (sprites.size > 1500) sprites.clear();
+      const lh = size + 2, pad = Math.ceil(halo) + 2;
+      let w = 0; for (const t of lines) w = Math.max(w, uw(t, wt) * size);
+      const cw = Math.ceil(w) + 2 * pad, ch = Math.ceil(lines.length * lh) + 2 * pad;
+      const cv = document.createElement('canvas');
+      cv.width = Math.ceil(cw * dpr); cv.height = Math.ceil(ch * dpr);
+      const c = cv.getContext('2d');
+      c.scale(dpr, dpr);
+      c.font = `${wt} ${size}px ${C.font}`; c.textAlign = 'center'; c.lineJoin = 'round'; c.lineWidth = halo; c.strokeStyle = C.bg; c.fillStyle = fill;
+      lines.forEach((t, j) => { const y = pad + size + j * lh - 1; c.strokeText(t, cw / 2, y); c.fillText(t, cw / 2, y); });
+      sp = { cv, cw, ch, pad, size };
+      sprites.set(key, sp);
+      return sp;
+    }
+    const stamp = (sp, x, baseY, scale) => {   // x = center, baseY = first baseline
+      if (!sp) return;
+      const w = sp.cw * scale, h = sp.ch * scale;
+      ctx.drawImage(sp.cv, sn(x - w / 2), sn(baseY - (sp.pad + sp.size - 1) * scale), w, h);
+    };
+
+    // ---------- animation step ----------
+    const ez = (c, t, dt, tau) => (reduce ? t : Math.abs(t - c) < 0.004 ? t : c + (t - c) * (1 - Math.exp(-dt / tau)));
+    function anim(dt, now) {
       let more = false;
-      // Animated zoom / pan: exponential ease in log-zoom, so every step feels the same at every zoom level.
-      if (goal) {
-        const t = reduce ? 1 : 1 - Math.exp(-dt / 0.075);
+      // Camera: timed fly-to.
+      if (tween) {
+        const u = clamp((now - tween.t0) / tween.dur, 0, 1), e = easeIO(u), tw = tween;
+        const lk = lerp(Math.log(tw.k0), Math.log(tw.k1), e), k = Math.exp(lk);
+        let s = e;
+        if (Math.abs(Math.log(tw.k1 / tw.k0)) > 0.02) s = (1 / k - 1 / tw.k0) / (1 / tw.k1 - 1 / tw.k0);
+        const cx0 = -tw.x0 / tw.k0, cy0 = -tw.y0 / tw.k0, cx1 = -tw.x1 / tw.k1, cy1 = -tw.y1 / tw.k1;
+        view.k = k; view.x = -lerp(cx0, cx1, s) * k; view.y = -lerp(cy0, cy1, s) * k;
+        if (u >= 1) { view.k = tw.k1; view.x = tw.x1; view.y = tw.y1; tween = null; clampView(); } else more = true;
+        dirty = true;
+      } else if (goal) {
+        // Eased zoom/pan: exponential ease in log-zoom, so every step feels the same at every zoom level.
+        const t = reduce ? 1 : 1 - Math.exp(-dt / 0.07);
         const lk = Math.log(view.k), lg = Math.log(goal.k);
-        const done = Math.abs(lg - lk) < 0.003;
+        const done = Math.abs(lg - lk) < 0.002;
         const nk = done ? goal.k : Math.exp(lk + (lg - lk) * t);
         let fin = done;
         if (goal.anchor) {
@@ -291,83 +370,356 @@
         clampView();
         if (fin) goal = null; else more = true;
         dirty = true;
-      }
-      // A note that was let go glides back to its place (eased, with a small overshoot at the start).
-      for (const n of N) {
-        if (!n.back || n === (drag && drag.node)) continue;
-        const dx = n.hx - n.x, dy = n.hy - n.y;
-        if (Math.hypot(dx, dy) < 0.4) { n.x = n.hx; n.y = n.hy; n.back = false; }
-        else { n.x += dx * 0.16; n.y += dy * 0.16; more = true; }
+      } else if (inertia) {
+        // Kinetic panning: the map keeps gliding after a flick and slows down with friction.
+        view.x += inertia.vx * dt; view.y += inertia.vy * dt;
+        const f = Math.exp(-dt / 0.33);
+        inertia.vx *= f; inertia.vy *= f;
+        const ox = view.x, oy = view.y;
+        clampView();
+        if (view.x !== ox) inertia.vx = 0;
+        if (view.y !== oy) inertia.vy = 0;
+        if (Math.hypot(inertia.vx, inertia.vy) < 14) inertia = null; else more = true;
         dirty = true;
       }
-      if (dirty) { dirty = false; draw(); }
+      // Entrance: balls grow in, folder by folder.
+      if (entStart) {
+        const te = now - entStart;
+        for (const n of N) n.ent = reduce ? 1 : clamp((te - n.delay) / 320, 0, 1);
+        for (const c of CL) c.ent = reduce ? 1 : clamp((te - c.delay) / 300, 0, 1);
+        dirty = true;
+        if (te >= 640 || reduce) { entStart = 0; for (const n of N) n.ent = 1; for (const c of CL) c.ent = 1; } else more = true;
+      }
+      // Per-note easing: hover size, visibility (filter), dimming (search, highlight), label fade.
+      for (const n of N) {
+        const hv = ez(n.hv, n.hvT || 0, dt, 0.07), vis = ez(n.vis, n.visT, dt, 0.16), ds = ez(n.ds, n.dsT, dt, 0.18), dh = ez(n.dh, n.dhT, dt, 0.14);
+        const la = ez(n.la, n.laT, dt, n.laT > n.la ? 0.1 : 0.14);
+        if (hv !== n.hv || vis !== n.vis || ds !== n.ds || dh !== n.dh || la !== n.la) {
+          n.hv = hv; n.vis = vis; n.ds = ds; n.dh = dh; n.la = la; dirty = true;
+          if (hv !== (n.hvT || 0) || vis !== n.visT || ds !== n.dsT || dh !== n.dhT || la !== n.laT) more = true;
+        }
+        n.al = n.vis * (1 - 0.82 * Math.max(n.ds, search && n.match ? 0 : n.dh));
+        // Spring back home after a drag: a soft spring with a small overshoot.
+        if (n === (drag && drag.node) && drag.grab) {
+          const t = reduce ? 1 : 1 - Math.exp(-dt / 0.035);
+          n.x += (drag.gx - n.x) * t; n.y += (drag.gy - n.y) * t; dirty = true; more = true;
+        } else if (n.back) {
+          const dx = n.hx - n.x, dy = n.hy - n.y;
+          if (reduce || (Math.hypot(dx, dy) < 0.4 && Math.hypot(n.svx, n.svy) < 4)) { n.x = n.hx; n.y = n.hy; n.svx = n.svy = 0; n.back = false; }
+          else { n.svx += (dx * 230 - n.svx * 21) * dt; n.svy += (dy * 230 - n.svy * 21) * dt; n.x += n.svx * dt; n.y += n.svy * dt; more = true; }
+          dirty = true;
+        }
+      }
+      for (const e of L) { const h = ez(e.h, e.hT, dt, 0.12); if (h !== e.h) { e.h = h; dirty = true; if (h !== e.hT) more = true; } }
+      for (const c of CL) {
+        let a = 0; for (const n of c.ms) a += n.al; a = c.ms.length ? a / c.ms.length : 0;
+        const cm = ez(c.cm, c.cmT, dt, 0.2), lm = ez(c.lm, labelMode === 'none' ? 0 : 1, dt, 0.15), fa = ez(c.fa, c.faT, dt, 0.15);
+        if (a !== c.al || cm !== c.cm || lm !== c.lm || fa !== c.fa) { c.al = a; c.cm = cm; c.lm = lm; c.fa = fa; dirty = true; if (cm !== c.cmT || fa !== c.faT) more = true; }
+      }
+      const h2 = ez(hlAmt, hlNode && hlSet ? 1 : 0, dt, 0.14), l2 = ez(linkA, linksVisible ? 1 : 0, dt, 0.18), m2 = ez(mmA, mmWanted ? 1 : 0, dt, 0.18);
+      if (h2 !== hlAmt || l2 !== linkA || m2 !== mmA) { hlAmt = h2; linkA = l2; mmA = m2; dirty = true; more = true; }
+      // Pulsing ring around the current / selected note for a few seconds.
+      if (pulseUntil > now && (cur || sel)) { dirty = true; more = true; }
+      return more;
+    }
+    let mmWanted = false;
+
+    // ---------- drawing ----------
+    function draw(now) {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, W, H);
+      const k = view.k, z = k / fitK;
+      const ox = W / 2 + view.x, oy = H / 2 + view.y;
+      const bubA = 1 - 0.8 * sstep(2.0, 4.2, z), farT = 1 - sstep(1.3, 2.6, z), ballA = 0.78 + 0.22 * sstep(0.9, 2.0, z);
+      const rs = rScale();
+      needMore = false; spriteBudget = 60;
+      // Project every note once.
+      for (const n of N) {
+        const e = n.ent > 0 ? easeBack(n.ent) : 0;
+        n.sx = ox + n.x * k; n.sy = oy + n.y * k;
+        n.sr = n.r * rs * (1 + 0.45 * n.hv) * Math.max(0, e) * (0.6 + 0.4 * n.vis);
+        n.on = n.al > 0.01 && n.sr > 0.05 && n.sx > -n.sr - 90 && n.sx < W + n.sr + 90 && n.sy > -n.sr - 50 && n.sy < H + n.sr + 70;
+      }
+      // Folder bubbles: soft translucent circles behind each cluster.
+      ctx.lineWidth = 1.2;
+      for (const c of CL) {
+        const cx = ox + c.cx * k, cy = oy + c.cy * k, R = c.R * k;
+        c.on = cx + R > 0 && cx - R < W && cy + R > 0 && cy - R < H && c.ms.length > 0;
+        if (!c.on) continue;
+        const a = bubA * c.al * c.cm * easeOutQ(c.ent);
+        if (a < 0.01) continue;
+        ctx.globalAlpha = a * (dark ? 0.13 : 0.16); ctx.fillStyle = c.cd;
+        ctx.beginPath(); ctx.arc(cx, cy, R, 0, 6.2832); ctx.fill();
+        ctx.globalAlpha = a * (dark ? 0.32 : 0.38); ctx.strokeStyle = c.cd;
+        ctx.stroke();
+      }
+      // Links: subtle far away, stronger near; the pointed note's links glow.
+      if (linkA > 0.01) {
+        const base = (0.17 + 0.22 * sstep(0.8, 3.5, z)) * linkA * (1 - 0.55 * hlAmt);
+        const xw = 0.3 + 0.7 * sstep(1.4, 3.5, z);   // links between folders stay faint when far out
+        ctx.strokeStyle = C.muted; ctx.lineWidth = z < 1.4 ? 0.8 : 1;
+        const buckets = [[], [], [], [], [], [], []], xb = [[], [], [], [], [], [], []];
+        for (const e of L) {
+          const s = e.s, t = e.t;
+          if (!s.on && !t.on) continue;
+          const m = Math.min(s.al, t.al) * Math.min(s.ent, t.ent);
+          const b = Math.round(m * 6);
+          if (b > 0) (e.x ? xb : buckets)[b].push(e);
+        }
+        for (const set of [buckets, xb]) {
+          for (let b = 1; b <= 6; b++) {
+            if (!set[b].length) continue;
+            ctx.globalAlpha = base * (b / 6) * (set === xb ? xw : 1);
+            ctx.beginPath();
+            for (const { s, t } of set[b]) { ctx.moveTo(s.sx, s.sy); ctx.lineTo(t.sx, t.sy); }
+            ctx.stroke();
+          }
+        }
+        if (hlAmt > 0.01 || L.some((e) => e.h > 0.01)) {
+          ctx.strokeStyle = C.accent; ctx.lineWidth = 1.6;
+          for (const e of L) {
+            if (e.h < 0.01) continue;
+            ctx.globalAlpha = 0.85 * e.h * linkA * Math.min(e.s.vis, e.t.vis);
+            ctx.beginPath(); ctx.moveTo(e.s.sx, e.s.sy); ctx.lineTo(e.t.sx, e.t.sy); ctx.stroke();
+          }
+        }
+      }
+      // Balls.
+      ctx.lineWidth = 1;
+      for (const n of N) {
+        if (!n.on) continue;
+        const isCur = n.id === cur;
+        ctx.globalAlpha = n.al * (ballA + (1 - ballA) * Math.max(n.hv, isCur ? 1 : 0));
+        if (n.hv > 0.05) {   // soft halo under the pointed note
+          ctx.globalAlpha *= 0.2 * n.hv; ctx.fillStyle = n.cd;
+          ctx.beginPath(); ctx.arc(n.sx, n.sy, n.sr + 7 * n.hv, 0, 6.2832); ctx.fill();
+          ctx.globalAlpha = n.al * (ballA + (1 - ballA) * Math.max(n.hv, isCur ? 1 : 0));
+        }
+        ctx.fillStyle = isCur ? C.accent : n.cd;
+        ctx.beginPath(); ctx.arc(n.sx, n.sy, n.sr, 0, 6.2832); ctx.fill();
+        ctx.strokeStyle = n.hv > 0.05 ? C.text : C.bg;
+        ctx.globalAlpha *= n.hv > 0.05 ? 0.35 + 0.65 * n.hv : 0.55;
+        ctx.stroke();
+      }
+      // Rings: current note (accent), selected note (text), keyboard focus (text, dashed gap).
+      const pls = pulseUntil > now ? 0.5 + 0.5 * Math.sin(now / 1000 * 3.4) : 0.35;
+      const ring = (n, col, grow, wd, a) => {
+        ctx.globalAlpha = a * n.al; ctx.strokeStyle = col; ctx.lineWidth = wd;
+        ctx.beginPath(); ctx.arc(n.sx, n.sy, n.sr + grow, 0, 6.2832); ctx.stroke();
+      };
+      const curN = cur ? idx.get(cur) : null;
+      if (curN && curN.on) { ring(curN, C.accent, 4 + 3 * pls, 2, 0.75 - 0.4 * pls); }
+      if (sel && sel.on && sel !== curN) { ring(sel, C.text, 4 + 3 * pls, 2, 0.8 - 0.4 * pls); }
+      if (sel && sel.on && sel === curN) { ring(sel, C.text, 9 + 2 * pls, 1.5, 0.5); }
+      if (kb && kb.on && canvas.matches(':focus-visible')) { ring(kb, C.bg, 7, 4.5, 1); ring(kb, C.text, 7, 2, 1); }
+
+      // ---- Note names: centered under each ball, wrapped to two lines, important ones first, no overlaps.
+      const fs = clamp(12.5 + 3.5 * Math.log2(k), touchDevice ? 10.5 : 9.5, 20), fsq = ladder(NOTE_L, fs), fsc = fs / fsq;
+      const cands = [];
+      const searching = !!search;
+      for (const n of N) {
+        let want = false, pri = 0;
+        if (n.on) {
+          pri = n === hover ? 5 : (n === kb || n === sel) ? 4 : n.id === cur ? 3 : hlSet && hlSet.has(n) ? 2 : searching && n.match ? 1 : 0;
+          if (labelMode === 'none') want = pri >= 4;
+          else if (labelMode === 'folders') want = pri >= 2;
+          else if (labelMode === 'all') want = z > 0.55 || pri >= 1;
+          else want = pri >= 1 || z >= 1.3 + (1 - n.imp) * 2.2;
+          if (n.al < 0.3 && pri < 2) want = false;
+        }
+        if (want) cands.push({ n, pri });
+        else if (n.laT !== 0) { n.laT = 0; }
+      }
+      cands.sort((a, b) => b.pri - a.pri || b.n.imp - a.n.imp);
+      const cfsNear = clamp(10 + 7 * Math.sqrt(k), 11, 20);
+      // folder name placement first, so note names make room for them
+      const folderDraw = [];
+      const taken = [];
+      for (const ci of clusterOrder) {
+        const c = CL[ci];
+        if (!c.on || c.lm < 0.02 || c.al < 0.05) continue;
+        const R = c.R * k;
+        const w1 = uw(c.name, 700);
+        let size = lerp(cfsNear, clamp(R * 0.34, 12, 28), farT);
+        if (farT > 0.2) size = Math.min(size, Math.max(9.5, (R * 1.75) / w1));
+        const cx = ox + c.cx * k, cy = oy + c.cy * k;
+        const topPy = oy + c.topY * k - 0.9 * n0(c) * rs - 12;
+        const place = () => {
+          const w = w1 * size;
+          let px = clamp(cx, w / 2 + 8, W - w / 2 - 8), py = lerp(topPy, cy + size * 0.35, farT);
+          if (farT >= 0.5 && w > R * 2.1) py = cy + R + size + 2;   // a name wider than its bubble goes just below it
+          if (farT < 0.5 && py < 30 && cy + R > 50) py = 30;
+          return { px, py, box: { x0: px - w / 2 - 4, x1: px + w / 2 + 4, y0: py - size - 2, y1: py + 5 } };
+        };
+        let pl = place(), blocked = false;
+        if (farT < 0.5) {
+          for (let row = 0; row < 3 && taken.some((t) => overlap(pl.box, t)); row++) { pl.py -= size + 4; pl.box.y0 -= size + 4; pl.box.y1 -= size + 4; }
+        } else {
+          // Far out: shrink a name that collides with another one, hide it if that is not enough.
+          for (let tries = 0; tries < 3 && size > 9 && taken.some((t) => overlap(pl.box, t)); tries++) { size = Math.max(9, size * 0.86); pl = place(); }
+          for (let row = 0; row < 2 && taken.some((t) => overlap(pl.box, t)); row++) { pl.py += size + 3; pl.box.y0 += size + 3; pl.box.y1 += size + 3; }   // try one or two lines lower
+          blocked = taken.some((t) => overlap(pl.box, t));
+        }
+        c.faT = blocked ? 0 : 1;
+        if (!blocked) taken.push(pl.box);
+        if (c.fa > 0.01 || !blocked) folderDraw.push({ c, px: pl.px, py: pl.py, size, box: pl.box, a: c.lm * c.fa * Math.min(1, c.al * 1.4) * c.cm * easeOutQ(c.ent) });
+        if (c.fa !== c.faT) needMore = true;
+      }
+      const lblBoxes = taken.slice();
+      if (mmRect && mmA > 0.3) lblBoxes.push({ x0: mmRect.x - 4, y0: mmRect.y - 4, x1: mmRect.x + mmRect.w + 4, y1: mmRect.y + mmRect.h + 4 });
+      const shown = [];
+      for (const { n, pri } of cands) {
+        const lines = wrap(n.label, fsq, pri >= 4);
+        let w = 0; for (const t of lines) w = Math.max(w, uw(t, 500) * fs);
+        const h = lines.length * (fs + 2);
+        const b = { x0: n.sx - w / 2 - 2, y0: n.sy + n.sr + 1, x1: n.sx + w / 2 + 2, y1: n.sy + n.sr + h + 3 };
+        let ok = b.x1 > 0 && b.x0 < W && b.y1 > 0 && b.y0 < H;
+        if (ok && pri < 2) { for (let i = 0; i < lblBoxes.length; i++) if (overlap(b, lblBoxes[i])) { ok = false; break; } }
+        else if (ok) { for (let i = 0; i < taken.length; i++) if (overlap(b, taken[i]) && pri < 4) { /* names of the pointed note always win */ } }
+        n.laT = ok ? 1 : 0;
+        if (ok) { lblBoxes.push(b); shown.push({ n, lines, pri }); }
+      }
+      // Draw labels that are visible or still fading out.
+      const drawn = new Set(shown.map((s) => s.n));
+      const fading = [];
+      for (const n of N) if (n.la > 0.01 && n.on && !drawn.has(n)) fading.push({ n, lines: wrap(n.label, fsq, false), pri: 0 });
+      for (const lst of [fading, shown.slice().reverse()]) {
+        for (const { n, lines, pri } of lst) {
+          const a = n.la * clamp((n.al - 0.2) / 0.8, 0, 1) * (pri >= 2 ? 1 : 0.92);
+          if (a < 0.01) continue;
+          ctx.globalAlpha = a;
+          stamp(sprite(lines, fsq, pri >= 4 ? 700 : 500, C.text, 3.5), n.sx, n.sy + n.sr + fs + 2 + (1 - n.la) * 2, fsc);
+        }
+      }
+      for (const n of N) if (n.la !== n.laT && n.on) needMore = true;
+      // ---- Folder names on top.
+      labelBoxes = [];
+      for (const f of folderDraw) {
+        const c = f.c, sq = ladder(FOLD_L, f.size);
+        ctx.globalAlpha = Math.min(1, f.a);
+        stamp(sprite([c.name], sq, 700, c.ct, 4.5), f.px, f.py, f.size / sq);
+        if (f.a > 0.3) labelBoxes.push({ ci: c.ci, ...f.box });
+      }
+      ctx.globalAlpha = 1;
+      drawMinimap(k, z, ox, oy);
+      if (GC && ui && ui.setLevel) ui.setLevel(z * 100);
+    }
+    const n0 = (c) => c.ms[0] ? c.ms[0].r : 6;
+    const easeOutQ = (t) => 1 - (1 - t) * (1 - t);
+    const overlap = (a, b) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+
+    // ---------- minimap ----------
+    function drawMinimap(k, z, ox, oy) {
+      mmWanted = W >= 500 && z > 1.35 && N.length > 3;
+      if (mmA < 0.02) { mmRect = null; return; }
+      const bw = bbox.x1 - bbox.x0 || 1, bh = bbox.y1 - bbox.y0 || 1;
+      const MW = 132, MH = clamp(MW * bh / bw, 56, 110), pad = 7;
+      const x0 = 12, y0 = H - (pads().nav ? 128 : 52) - MH;
+      mmRect = { x: x0, y: y0, w: MW, h: MH, pad, bw, bh };
+      const sc = Math.min((MW - 2 * pad) / bw, (MH - 2 * pad) / bh);
+      const mx = x0 + MW / 2 - ((bbox.x0 + bbox.x1) / 2) * sc, my = y0 + MH / 2 - ((bbox.y0 + bbox.y1) / 2) * sc;
+      mmRect.sc = sc; mmRect.mx = mx; mmRect.my = my;
+      ctx.globalAlpha = 0.9 * mmA; ctx.fillStyle = C.bg;
+      rr(x0, y0, MW, MH, 9); ctx.fill();
+      ctx.globalAlpha = 0.9 * mmA; ctx.strokeStyle = C.line; ctx.lineWidth = 1; ctx.stroke();
+      ctx.save(); rr(x0, y0, MW, MH, 9); ctx.clip();
+      for (const c of CL) {
+        if (!c.ms.length) continue;
+        ctx.globalAlpha = 0.28 * mmA * c.al; ctx.fillStyle = c.cd;
+        ctx.beginPath(); ctx.arc(mx + c.cx * sc, my + c.cy * sc, c.R * sc, 0, 6.2832); ctx.fill();
+      }
+      for (const c of CL) { ctx.globalAlpha = 0.95 * mmA * c.al; ctx.fillStyle = c.cd; for (const n of c.ms) ctx.fillRect(mx + n.hx * sc - 1, my + n.hy * sc - 1, 2, 2); }
+      // the part of the map you can see
+      const vx0 = mx + ((-W / 2 - view.x) / k) * sc, vy0 = my + ((-H / 2 - view.y) / k) * sc, vw = (W / k) * sc, vh = (H / k) * sc;
+      ctx.globalAlpha = 0.9 * mmA; ctx.strokeStyle = C.accent; ctx.lineWidth = 1.5;
+      ctx.strokeRect(vx0, vy0, vw, vh);
+      ctx.globalAlpha = 0.08 * mmA; ctx.fillStyle = C.accent; ctx.fillRect(vx0, vy0, vw, vh);
+      ctx.restore();
+      ctx.globalAlpha = 1;
+    }
+    function rr(x, y, w, h, r) {
+      ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+    }
+    const inMinimap = (p) => !!mmRect && mmA > 0.3 && p.x >= mmRect.x && p.x <= mmRect.x + mmRect.w && p.y >= mmRect.y && p.y <= mmRect.y + mmRect.h;
+    function minimapTo(p) {
+      const wx = (p.x - mmRect.mx) / mmRect.sc, wy = (p.y - mmRect.my) / mmRect.sc;
+      view.x = -wx * view.k; view.y = -wy * view.k; clampView(); dirty = true; kick();
+    }
+
+    // ---------- frame loop ----------
+    function frame(ts) {
+      raf = 0;
+      if (destroyed) return;
+      const dt = lastTs ? Math.min(0.05, (ts - lastTs) / 1000) : 0.016;
+      lastTs = ts;
+      let more = anim(dt, ts);
+      if (dirty) {
+        dirty = false;
+        draw(ts);
+        if (needMore) more = true;
+      }
+      notify();
       if (more) kick(); else lastTs = 0;
     }
-    function kick() { if (!raf) raf = requestAnimationFrame(frame); }
+    function kick() { if (!raf && !destroyed) raf = requestAnimationFrame(frame); }
 
-    // ----- view control -----
-    function fitTarget() {
-      const w = Math.max(60, bbox.x1 - bbox.x0) + 260, h = Math.max(60, bbox.y1 - bbox.y0) + 120;
-      const k = Math.max(KMIN, Math.min(2, Math.min(W / w, (H - padB() - padT()) / h)));
-      return { k, x: -((bbox.x0 + bbox.x1) / 2) * k, y: -((bbox.y0 + bbox.y1) / 2) * k + (padT() - padB()) / 2 };
+    // ---------- state out ----------
+    const zoomPercent = () => Math.round((view.k / fitK) * 100);
+    function getState() {
+      return { zoomPercent: zoomPercent(), mode: '2d', selected: sel ? sel.id : null, labelMode, linksVisible, filter: filter ? [...filter] : null, search };
     }
-    function fit(animate = true) {
-      if (!N.length) return;
-      const t = fitTarget();
-      fitK = t.k;
-      if (animate && !reduce) goal = { ...t, anchor: null };
-      else { goal = null; view.k = t.k; view.x = t.x; view.y = t.y; }
-      dirty = true; kick();
-    }
-    function zoomAt(f, ax, ay) {
-      touched = true;
-      const k0 = goal ? goal.k : view.k, k1 = clampK(k0 * f);
-      const wx = (ax - W / 2 - view.x) / view.k, wy = (ay - H / 2 - view.y) / view.k;
-      goal = { k: k1, anchor: { ax, ay, wx, wy } };
-      kick();
-    }
-    function panBy(dx, dy) {
-      touched = true;
-      const b = goal && !goal.anchor ? goal : view;
-      goal = { k: goal ? goal.k : view.k, x: b.x + dx, y: b.y + dy, anchor: null };
-      kick();
-    }
-    function focusCluster(ci) {
-      const ms = members[ci];
-      if (!ms.length) return;
-      let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
-      for (const n of ms) { x0 = Math.min(x0, n.x); x1 = Math.max(x1, n.x); y0 = Math.min(y0, n.y); y1 = Math.max(y1, n.y); }
-      const w = Math.max(120, x1 - x0) + 160, h = Math.max(120, y1 - y0) + 160;
-      const k = clampK(Math.min(4, W / w, (H - padB() - padT()) / h));
-      touched = true;
-      goal = { k, x: -((x0 + x1) / 2) * k, y: -((y0 + y1) / 2) * k + (padT() - padB()) / 2, anchor: null };
-      kick();
+    function notify() {
+      if (!onChange) return;
+      const sig = zoomPercent() + '|' + (sel ? sel.id : '') + '|' + labelMode + '|' + linksVisible + '|' + (filter ? [...filter].join(',') : '*') + '|' + search;
+      if (sig === lastSig) return;
+      lastSig = sig;
+      try { onChange(getState()); } catch (e) { console.error(e); }
     }
 
+    // ---------- picking ----------
     const pick = (x, y, fat) => {
       let best = null, bd = 1e9;
       for (const n of N) {
-        const p = toScreen(n), d = Math.hypot(p.x - x, p.y - y), r = Math.max(radiusOf(n), fat ? 16 : 10);
+        if (n.visT === 0 || n.vis < 0.4 || (search && !n.match && n.ds > 0.6 && !fat)) continue;
+        const p = toScreen(n), d = Math.hypot(p.x - x, p.y - y), r = Math.max(baseR(n), fat ? 16 : 10);
         if (d < r + 4 && d < bd) { best = n; bd = d; }
       }
       return best;
     };
     const pickLabel = (x, y) => labelBoxes.find((b) => x >= b.x0 && x <= b.x1 && y >= b.y0 - 4 && y <= b.y1 + 4) || null;
+    const pickBubble = (x, y) => {
+      const z = view.k / fitK;
+      if (z > 1.8) return null;
+      let best = null, bd = 1e9;
+      for (const c of CL) {
+        if (!c.ms.length || c.al < 0.5) continue;
+        const d = Math.hypot(W / 2 + view.x + c.cx * view.k - x, H / 2 + view.y + c.cy * view.k - y);
+        if (d < c.R * view.k && d < bd) { best = c; bd = d; }
+      }
+      return best;
+    };
     const local = (e) => { const r = canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+    function nodeAt(p, touch) {
+      let n = pick(p.x, p.y, touch);
+      if (n && pickLabel(p.x, p.y)) { const q = toScreen(n); if (Math.hypot(q.x - p.x, q.y - p.y) > baseR(n) + 3) n = null; }   // a folder name wins over a note that is only near
+      return n;
+    }
+    function setHover(n) { if (n !== hover) { hover = n; setHl(); } }
+    function openNode(n) { sel = n; setHl(); try { onOpen(n.id); } catch (e) { console.error(e); } }
 
-    // ----- pointer input: mouse drag / touch drag = pan, two fingers = pinch + pan, tap = open -----
-    // On a touch screen a finger that lands on a note and moves PANS the map (so scrolling around never grabs a note by accident);
-    // hold still for a moment on a note to pick it up and drag it. A mouse picks the note up straight away.
+    // ---------- pointer input ----------
+    // Mouse drag / one finger = pan (with inertia), two fingers = pinch + pan, tap = open, long-press on a note = pick it up.
     const pointers = new Map();
-    let drag = null, moved = 0, pinch = null, lastTap = null, holdTimer = 0;
+    let drag = null, moved = 0, pinch = null, lastTap = null, holdTimer = 0, mmDrag = false, samples = [];
     const TAP = () => (touchDevice ? 10 : 6);
     const dropNode = () => { if (drag && drag.node) { drag.node.fixed = false; drag.node.back = true; kick(); } };
     canvas.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       canvas.setPointerCapture(e.pointerId);
       const p = local(e);
+      if (pointers.size === 0 && inMinimap(p)) { mmDrag = true; tween = null; goal = null; inertia = null; touched = true; minimapTo(p); return; }
       pointers.set(e.pointerId, p);
-      moved = 0; goal = null; touched = true; clearTimeout(holdTimer);
+      moved = 0; goal = null; tween = null; inertia = null; touched = true; clearTimeout(holdTimer); samples = [{ t: e.timeStamp, x: p.x, y: p.y }];
       if (pointers.size === 2) {
         dropNode(); drag = null;
         const [a, b] = [...pointers.values()];
@@ -378,22 +730,23 @@
       }
       if (pointers.size > 2) return;
       const touch = e.pointerType !== 'mouse';
-      let n = pick(p.x, p.y, touch);
-      if (n && pickLabel(p.x, p.y)) { const q = toScreen(n); if (Math.hypot(q.x - p.x, q.y - p.y) > radiusOf(n) + 3) n = null; }   // a folder name wins over a note that is only near
-      drag = { node: n, touch, grab: !!n && !touch, pan: !n || touch, ox: p.x, oy: p.y, vx: view.x, vy: view.y };
+      const n = nodeAt(p, touch);
+      drag = { node: n, touch, grab: !!n && !touch, pan: !n || touch, ox: p.x, oy: p.y, vx: view.x, vy: view.y, gx: 0, gy: 0 };
+      if (n) { drag.gx = n.x; drag.gy = n.y; }
       if (n && touch) {
         // Pending: pan if the finger moves, pick the note up if it stays put.
         holdTimer = setTimeout(() => {
           if (drag && drag.node === n && moved < 8 && pointers.size === 1) {
             drag.grab = true; drag.pan = false; n.fixed = true; n.back = false;
             if (navigator.vibrate) try { navigator.vibrate(12); } catch { /* not supported */ }
-            hover = n; dirty = true; kick();
+            setHover(n); kick();
           }
         }, 380);
-      } else if (n) n.fixed = true;
+      } else if (n) { n.fixed = true; n.back = false; }
     });
     canvas.addEventListener('pointermove', (e) => {
       const p = local(e);
+      if (mmDrag) { minimapTo(p); return; }
       if (pointers.has(e.pointerId)) pointers.set(e.pointerId, p);
       if (pinch && pointers.size === 2) {
         const [a, b] = [...pointers.values()];
@@ -405,30 +758,47 @@
       if (drag) {
         moved = Math.max(moved, Math.hypot(p.x - drag.ox, p.y - drag.oy));
         if (drag.pan) {
-          if (moved >= (drag.touch ? 8 : 4) || drag.moving) { drag.moving = true; view.x = drag.vx + (p.x - drag.ox); view.y = drag.vy + (p.y - drag.oy); clampView(); }
+          if (moved >= (drag.touch ? 8 : 4) || drag.moving) {
+            drag.moving = true; view.x = drag.vx + (p.x - drag.ox); view.y = drag.vy + (p.y - drag.oy); clampView();
+            samples.push({ t: e.timeStamp, x: p.x, y: p.y }); if (samples.length > 8) samples.shift();
+            canvas.classList.add('panning');
+          }
         } else if (drag.grab && drag.node) {
           drag.node.back = false;
-          drag.node.x = (p.x - W / 2 - view.x) / view.k; drag.node.y = (p.y - H / 2 - view.y) / view.k;
+          drag.gx = (p.x - W / 2 - view.x) / view.k; drag.gy = (p.y - H / 2 - view.y) / view.k;
         }
         dirty = true; kick();
       } else if (e.pointerType === 'mouse') {
-        let n = pick(p.x, p.y);
+        const n = nodeAt(p, false);
         const lab = pickLabel(p.x, p.y);
-        if (n && lab) { const q = toScreen(n); if (Math.hypot(q.x - p.x, q.y - p.y) > radiusOf(n) + 3) n = null; }
         const onLabel = !n && !!lab;
-        if (n !== hover) { hover = n; dirty = true; kick(); }
-        canvas.classList.toggle('pointing', !!n || onLabel);
+        setHover(n);
+        canvas.classList.toggle('pointing', !!n || onLabel || inMinimap(p) || (!n && !!pickBubble(p.x, p.y)));
       }
     });
+    function flick(tEnd) {
+      // Speed over the last ~100 ms before release (a finger that rested before lifting does not fling).
+      const last = samples[samples.length - 1];
+      if (!last || reduce || tEnd - last.t > 70) return;
+      let first = samples[0];
+      for (const s of samples) if (last.t - s.t <= 100) { first = s; break; }
+      const dt = last.t - first.t;
+      if (dt < 8) return;
+      const vx = ((last.x - first.x) / dt) * 1000, vy = ((last.y - first.y) / dt) * 1000;
+      if (Math.hypot(vx, vy) > 160) { inertia = { vx: clamp(vx, -4000, 4000), vy: clamp(vy, -4000, 4000) }; kick(); }
+    }
     const end = (e) => {
+      if (mmDrag) { mmDrag = false; return; }
       const had = pointers.delete(e.pointerId);
       clearTimeout(holdTimer);
+      canvas.classList.remove('panning');
       if (pinch) {
         if (pointers.size < 2) {
           pinch = null;
           // The finger that stays down keeps panning, and never counts as a tap.
           const rest = [...pointers.values()][0];
           drag = rest ? { pan: true, touch: true, moving: true, ox: rest.x, oy: rest.y, vx: view.x, vy: view.y } : null;
+          samples = rest ? [{ t: e.timeStamp, x: rest.x, y: rest.y }] : [];
           moved = 99;
         }
         return;
@@ -438,38 +808,107 @@
       const p = local(e), isTap = e.type === 'pointerup' && moved < TAP();
       if (d.node) {
         d.node.fixed = false;
-        if (isTap && !d.grab) onOpen(d.node.id);
+        if (isTap && !d.grab) openNode(d.node);
         else { d.node.back = true; kick(); }
-        if (d.touch) { hover = null; dirty = true; kick(); }
+        if (d.touch) setHover(null); else setHover(nodeAt(p, false));
       } else if (isTap) {
-        const lb = pickLabel(p.x, p.y);
+        const lb = pickLabel(p.x, p.y), bub = !lb && pickBubble(p.x, p.y);
         const now = performance.now();
         if (lb) { focusCluster(lb.ci); lastTap = null; }
         else if (lastTap && now - lastTap.t < 330 && Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < 32) { zoomAt(2.6, p.x, p.y); lastTap = null; }
-        else lastTap = { t: now, x: p.x, y: p.y };
-      }
+        else {
+          lastTap = { t: now, x: p.x, y: p.y };
+          if (sel || kb) { sel = null; kb = null; setHl(); }   // a tap on empty background deselects
+          if (bub && !touchDevice) { /* desktop: a single click on a bubble does nothing, double click zooms */ }
+        }
+      } else if (d.pan && d.moving && e.type === 'pointerup') flick(e.timeStamp);
     };
     canvas.addEventListener('pointerup', end);
     canvas.addEventListener('pointercancel', end);
-    canvas.addEventListener('pointerleave', (e) => { if (hover && e.pointerType === 'mouse') { hover = null; dirty = true; kick(); } });
+    canvas.addEventListener('pointerleave', (e) => { if (hover && e.pointerType === 'mouse') setHover(null); });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
       const p = local(e);
-      if (!e.ctrlKey && Math.abs(e.deltaX) > Math.abs(e.deltaY) * 1.5) { goal = null; touched = true; view.x -= e.deltaX; clampView(); dirty = true; kick(); return; }   // sideways trackpad swipe = pan
-      zoomAt(GraphColors.wheelFactor(e), p.x, p.y);
+      if (!e.ctrlKey && Math.abs(e.deltaX) > Math.abs(e.deltaY) * 1.5) { goal = null; tween = null; inertia = null; touched = true; view.x -= e.deltaX; clampView(); dirty = true; kick(); return; }   // sideways trackpad swipe = pan
+      zoomAt(GC.wheelFactor ? GC.wheelFactor(e) : Math.exp(-e.deltaY * (e.ctrlKey ? 0.012 : 0.0018)), p.x, p.y);
     }, { passive: false });
     canvas.style.touchAction = 'none';
 
-    // ----- controls: zoom pill, keyboard, hint line -----
+    // ---------- keyboard ----------
+    function setKb(n) {
+      kb = n; setHl();
+      if (n) {
+        const p = toScreen(n), m = 90;
+        if (p.x < m || p.x > W - m || p.y < m + 20 || p.y > H - m - 40 || view.k / fitK < 1.3) {
+          flyTo({ k: Math.max(view.k, fitK * 1.8), x: -n.x * Math.max(view.k, fitK * 1.8), y: -n.y * Math.max(view.k, fitK * 1.8) + (pads().top - pads().bottom) / 2 }, 450);
+        }
+        canvas.setAttribute('aria-label', n.label + ', ' + (n.deg === 1 ? '1 link' : n.deg + ' links') + '. Enter opens it.');
+        pulse();
+      } else canvas.setAttribute('aria-label', A11Y);
+    }
+    canvas.addEventListener('focus', () => {
+      if (!canvas.matches(':focus-visible') || kb) { dirty = true; kick(); return; }
+      const list = visibleNodes(), c = cur && idx.get(cur);
+      setKb(c && c.visT > 0 ? c : reading.find((n) => n.visT > 0) || list[0] || null);
+    });
+    canvas.addEventListener('blur', () => { if (kb) { kb = null; setHl(); } canvas.setAttribute('aria-label', A11Y); });
+    canvas.addEventListener('keydown', (e) => {
+      if (e.key === 'Tab') {
+        const list = reading.filter((n) => n.visT > 0 && (!search || n.match));
+        if (!list.length) return;
+        let i = kb ? list.indexOf(kb) : -1;
+        i += e.shiftKey ? -1 : 1;
+        if (i < 0 || i >= list.length) return;   // leave the graph
+        e.preventDefault(); setKb(list[i]);
+      } else if (e.key === 'Enter' && kb) { e.preventDefault(); openNode(kb); }
+      else if (e.key === 'Escape' && (kb || sel)) { kb = null; sel = null; setHl(); canvas.setAttribute('aria-label', A11Y); }
+    });
+    const onKey = (e) => {
+      if (!host.isConnected || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+      const t = e.target;
+      if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
+      if (document.querySelector('.modal')) return;
+      const step = 90;
+      switch (e.key) {
+        case '+': case '=': api.zoom(1.5); break;
+        case '-': case '_': api.zoom(1 / 1.5); break;
+        case '0': case 'f': case 'F': api.fit(); break;
+        case 'ArrowLeft': panBy(step, 0); break;
+        case 'ArrowRight': panBy(-step, 0); break;
+        case 'ArrowUp': panBy(0, step); break;
+        case 'ArrowDown': panBy(0, -step); break;
+        default: return;
+      }
+      e.preventDefault();
+    };
+    document.addEventListener('keydown', onKey);
+
+    // ---------- public API ----------
     const api = {
       zoom(f) { zoomAt(f, W / 2, H / 2); },
       fit() { touched = false; fit(true); },
     };
-    const ui = GraphColors.controls(host, api);
-    const hintUi = GraphColors.hint(host, '2d');
-    const stopKeys = GraphColors.keys(host, { zoom: api.zoom, fit: api.fit, pan: panBy });
+    const ui = GC.controls ? GC.controls(host, api) : null;
+    const hintUi = GC.hint ? GC.hint(host, '2d') : null;
 
+    const dlPng = () => {
+      draw(performance.now());
+      const out = document.createElement('canvas');
+      out.width = canvas.width; out.height = canvas.height;
+      const o = out.getContext('2d');
+      o.fillStyle = C.bg; o.fillRect(0, 0, out.width, out.height);
+      o.drawImage(canvas, 0, 0);
+      out.toBlob((b) => {
+        if (!b) return;
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(b); a.download = 'brain-graph.png';
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      }, 'image/png');
+    };
+
+    readColors();
     resize();
     layoutFixed();
     {
@@ -479,16 +918,61 @@
     }
     laidOut = true;
     fit(false);
+    setHl();
+    entStart = reduce ? 0 : performance.now();
+    for (const n of N) n.ent = reduce ? 1 : 0;
+    for (const c of CL) c.ent = reduce ? 1 : 0;
+    pulse();
+    kick();
+
     return {
       zoom(f) { api.zoom(f); },
       zoomIn() { api.zoom(1.5); },
       zoomOut() { api.zoom(1 / 1.5); },
       reset() { api.fit(); },
       fit() { api.fit(); },
+      zoomTo(pct, animate = true) {
+        const k = clampK(fitK * (pct / 100));
+        const cx = -view.x / view.k, cy = -view.y / view.k;
+        flyTo({ k, x: -cx * k, y: -cy * k }, animate ? 450 : 0);
+      },
+      getZoomPercent() { return view.k / fitK * 100; },
       getZoom() { return view.k / fitK; },
       getScale() { return view.k; },
+      focusNode(path) { const n = idx.get(path); if (!n) return false; if (n.visT === 0) { filter = null; applyFilter(); } focusNodeObj(n, true); return true; },
+      focusFolder(dir) {
+        const key = dir == null ? '' : String(dir);
+        let list = CL.filter((c) => c.dir === key);
+        if (!list.length) list = CL.filter((c) => c.dir.startsWith(key + '/') || c.area === key);
+        if (!list.length) return false;
+        if (list.length === 1) { focusCluster(list[0].ci); return true; }
+        const r = rectOf(list.flatMap((c) => c.ms));
+        flyTo(viewForRect(r.x0, r.y0, r.x1, r.y1, 70, 80, 3, fitK));
+        return true;
+      },
+      setAreaFilter(arr) { filter = Array.isArray(arr) ? new Set(arr) : null; applyFilter(); },
+      setSearch(text) { search = String(text || '').trim().toLowerCase(); applySearch(); return N.filter((n) => n.match).length; },
+      setLabelMode(m) { if (['auto', 'all', 'folders', 'none'].includes(m)) { labelMode = m; dirty = true; kick(); } },
+      setLinksVisible(v) { linksVisible = !!v; dirty = true; kick(); },
+      setHighlightMode(m) { highlightMode = m === 'off' || m === 'none' ? 'off' : 'neighbors'; setHl(); },
+      getState,
+      goHome() { const n = cur && idx.get(cur); if (n && n.visT > 0) focusNodeObj(n, true); else api.fit(); },
+      randomNote() {
+        const list = visibleNodes();
+        if (!list.length) return null;
+        const n = list[Math.floor(Math.random() * list.length)];
+        focusNodeObj(n, true);
+        return n.id;
+      },
+      exportPng: dlPng,
       refreshColors() { readColors(); dirty = true; kick(); },
-      destroy() { cancelAnimationFrame(raf); clearTimeout(holdTimer); ro.disconnect(); stopKeys(); ui.destroy(); hintUi.destroy(); canvas.remove(); probe.remove(); },
+      destroy() {
+        destroyed = true; cancelAnimationFrame(raf); clearTimeout(holdTimer); ro.disconnect();
+        document.removeEventListener('keydown', onKey);
+        if (ui && ui.destroy) ui.destroy();
+        if (hintUi && hintUi.destroy) hintUi.destroy();
+        canvas.remove(); probe.remove();
+      },
     };
   }
   window.Graph = { mount };
