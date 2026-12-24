@@ -167,12 +167,12 @@
       // and the folders sit on a flat disc around the largest folder.
       const members = clusters.map((c, ci) => nodes.map((n, i) => i).filter((i) => cl[i] === ci).sort((a, b) => deg[b] - deg[a] || (a - b)));
       const clOrder = clusters.map((c, ci) => ci).sort((a, b) => members[b].length - members[a].length || (a - b));
-      const rad = members.map((m) => 9 + 9.5 * Math.sqrt(Math.max(1, m.length - 0.5)) * 0.85);
+      const rad = members.map((m) => 9 + 18 * Math.sqrt(Math.max(1, m.length - 0.5)) * 0.95);
       // A flat "table": every area has its own fixed spot on a ring, its folders packed together, notes lying flat.
       const areaAngle = {};
       (function layout3d() {
         const GOLD = Math.PI * (3 - Math.sqrt(5));
-        const SPACE = 9.5;
+        const SPACE = 18;
         const RANK = ['00_System', '01_Personal', '02_Design_Rules', '03_Ideas', '04_Projects', '05_School', '06_Memories'];
         const rk = (k) => { const i = RANK.indexOf(k); return i < 0 ? 99 : i; };
         const groups = areaKeys.map((key) => {
@@ -623,6 +623,11 @@
           const score = d2 - (rPx[i] * rPx[i]) * 0.5 + zvA[i] * 0.001;
           if (score < bestD) { bestD = score; best = i; }
         }
+        if (best < 0) for (let i = 0; i < N; i++) {   // a tap on a note's name counts as a tap on the note
+          const lb = nodeLabels[i];
+          if (!lb.sp || !lb.sp.visible || lb.a < 0.4 || zvA[i] <= 0.05) continue;
+          if (Math.abs(x - scrX[i]) <= (lb.hPx * lb.aspect) / 2 && Math.abs(y - scrY[i] - lb.off) <= lb.hPx / 2) return i;
+        }
         return best;
       };
       const labelBox = [];   // folder name boxes of the last frame: [x0,y0,x1,y1]
@@ -641,27 +646,28 @@
       const haloBox = [];   // [sx, sy, radiusPx]
 
       // ---------- tour ----------
-      let tour = null;
+      let tour = null, spot = null;   // spot = notes whose names must all be shown (tour stop or area jump)
       function startTour() {
         if (tour) return;
-        const big = clOrder.filter((ci) => members[ci].length >= 2).slice(0, 6);
-        const steps = [{ all: true }, ...big.map((ci) => ({ ci }))];
+        const RANKED = [...clOrder].sort((a, b) => (clusters[a] < clusters[b] ? -1 : 1));
+        const steps = [{ all: true }, ...RANKED.map((ci) => ({ ci }))];
         tour = { steps, k: -1, phase: 'idle', t0: 0, baseYaw: 0, basePitch: 0 };
         S.autoTour = true; touched = true; cancelMotion(); tourNext(); poke(); emit(true);
       }
       function stopTour() {
         if (!tour) return;
-        tour = null; S.autoTour = false; emit(true);
+        tour = null; spot = null; S.autoTour = false; emit(true);
       }
       function tourNext() {
         if (!tour) return;
         tour.k = (tour.k + 1) % tour.steps.length;
         const st = tour.steps[tour.k];
         const dir = tour.k % 2 ? 1 : -1;
-        let yaw = 0.22 * dir, pitch = 0.85, ids;
+        let yaw = 0.22 * dir, pitch = 1.15, ids;
         if (st.all) { ids = visibleIds(); yaw = HOME.yaw; pitch = HOME.pitch; } else { ids = members[st.ci]; yaw = areaAngle[clArea[st.ci]] + 0.15 * dir; }
         const p = poseFor(ids.length ? ids : order, yaw, pitch, { minR: 14 });
         tour.phase = 'fly';
+        spot = st.all ? null : ids;
         flyTo({ yaw, pitch, dist: p.dist, target: p.target }, { dur: 1700, done: () => { if (tour) { tour.phase = 'dwell'; tour.t0 = performance.now(); tour.baseYaw = cam.yaw; tour.basePitch = cam.pitch; } } });
         if (reduce) { tour.phase = 'dwell'; tour.t0 = performance.now(); tour.baseYaw = cam.yaw; tour.basePitch = cam.pitch; }
         S.view = null;
@@ -671,7 +677,7 @@
         if (tour.phase === 'dwell') {
           const u = (now - tour.t0) / 1000;
           if (!reduce) { cam.yaw = tour.baseYaw + 0.2 * Math.sin(u * 0.55); cam.pitch = clamp(tour.basePitch + 0.04 * Math.sin(u * 0.4), PMIN, PMAX); }
-          if (u > 4.2) tourNext();
+          if (u > 5) tourNext();
         }
         return true;
       };
@@ -715,6 +721,14 @@
           return true;
         };
         forced.forEach((i, k) => placeNote(i, k > 1 && i !== curIdx, false));
+        if (spot && !far()) for (const i of [...spot].sort((a, b) => scrY[a] - scrY[b])) {
+          const lb = nodeLabels[i];
+          if (lb.ta > 0 || op[i] < 0.3 || zvA[i] <= 0.05) continue;
+          const fs = clamp(fsFor(i), 11, 14), hPx = fs * 1.4, wPx = hPx * lb.aspect;
+          let off = rPx[i] + hPx * 0.5 - 1, b;
+          for (let t = 0; t < 6; t++, off += hPx * 0.85) { b = [scrX[i] - wPx * 0.46, scrY[i] + off - fs * 0.58, scrX[i] + wPx * 0.46, scrY[i] + off + fs * 0.58]; if (!collides(b[0], b[1], b[2], b[3])) break; }
+          placed.push(b); lb.ta = 1; lb.fs = fs; lb.hPx = hPx; lb.off = off;
+        }
         // 2) folder names: stay visible at every distance, fade a little when a folder fills the screen.
         const showF = labelMode === 'auto' || labelMode === 'all' || labelMode === 'folders';
         const showN = labelMode === 'auto' || labelMode === 'all';
@@ -1143,9 +1157,9 @@
         zoom(f) { stopTour(); zoomAt(f, 0, 0); },
         zoomIn() { api.zoom(1.5); },
         zoomOut() { api.zoom(1 / 1.5); },
-        fit() { stopTour(); touched = false; if (!S.view) { S.view = 'front'; } fitView(true); emit(true); poke(); },
+        fit() { stopTour(); spot = null; touched = false; if (!S.view) { S.view = 'front'; } fitView(true); emit(true); poke(); },
         goHome() {
-          stopTour(); touched = false; S.view = 'front'; spreadT = 1; select(-1, true); hoverIdx = -1; retarget();
+          stopTour(); spot = null; touched = false; S.view = 'front'; spreadT = 1; select(-1, true); hoverIdx = -1; retarget();
           const ids = visibleIds(); const p = poseFor(ids.length ? ids : order, HOME.yaw, HOME.pitch, { spread: 1 });
           flyTo({ yaw: HOME.yaw, pitch: HOME.pitch, dist: p.dist, target: p.target }); emit(true); poke();
         },
@@ -1161,7 +1175,8 @@
         focusFolder(dir) {
           stopTour(); const ids = clusterIds(dir); if (!ids.length) return false;
           ids.forEach((i) => unhide(i)); touched = true; S.view = null;
-          const yaw = areaAngle[clArea[cl[ids[0]]]] || 0, pitch = 0.85;
+          spot = ids;
+          const yaw = areaAngle[clArea[cl[ids[0]]]] || 0, pitch = 1.1;
           const p = poseFor(ids, yaw, pitch, { minR: 22 });
           flyTo({ yaw, pitch, dist: p.dist, target: p.target }); poke(); emit(true); return true;
         },

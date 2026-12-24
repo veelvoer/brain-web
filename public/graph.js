@@ -808,7 +808,7 @@
       const p = local(e), isTap = e.type === 'pointerup' && moved < TAP();
       if (d.node) {
         d.node.fixed = false;
-        if (isTap && !d.grab) openNode(d.node);
+        if (isTap && !(d.touch && d.grab)) openNode(d.node);   // a mouse click always opens; on touch only a long press does not
         else { d.node.back = true; kick(); }
         if (d.touch) setHover(null); else setHover(nodeAt(p, false));
       } else if (isTap) {
