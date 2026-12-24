@@ -66,8 +66,21 @@
     return el;
   }
   // ---------- shared navigation helpers for the 2D and 3D graph ----------
-  // Free space around the map: on a phone/tablet the bottom nav (max-width 899px in app.css), the hint line and the toolbar sit at the bottom, the one-row legend at the top.
-  const pads = (w) => ({ top: w < 700 ? 66 : 30, bottom: w >= 900 ? 30 : window.innerWidth < 900 ? (w < 700 ? 196 : 176) : 130, nav: window.innerWidth < 900 });
+  // Free space around the map (on a wide graph the toolbar sits on top, so the top is kept free too): on a phone/tablet the bottom nav (max-width 899px in app.css), the hint line and the toolbar sit at the bottom, the one-row legend at the top.
+  const pads = (w) => ({ left: w >= 700 ? 160 : 0, top: w < 700 ? 66 : w >= 900 ? 100 : 30, bottom: w >= 900 ? 30 : window.innerWidth < 900 ? (w < 700 ? 196 : 176) : 130, nav: window.innerWidth < 900 });
+  // Screen areas covered by the controls (legend, toolbar, hint, selected-note card), in the host's own pixels, so the graph keeps names out from under them.
+  const reservedCache = new WeakMap();
+  function reserved(host) {
+    const now = performance.now(), c = reservedCache.get(host);
+    if (c && now - c.t < 250) return c.r;
+    const hr = host.getBoundingClientRect(), out = [];
+    for (const e of host.querySelectorAll('.graph-legend, .gx-bar, .gx-hint, .gx-card.on')) {
+      const r = e.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) out.push({ x0: r.left - hr.left - 4, y0: r.top - hr.top - 4, x1: r.right - hr.left + 4, y1: r.bottom - hr.top + 4 });
+    }
+    reservedCache.set(host, { t: now, r: out });
+    return out;
+  }
   const isTouch = () => matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 
   // Old API kept so older graph files keep working: the controls and the hint line now come from ui() (the toolbar), so these do nothing.
@@ -188,7 +201,7 @@
     function btn(ic, label, fn, o2) {
       o2 = o2 || {};
       const b = h('button', 'gx-btn' + (o2.cls ? ' ' + o2.cls : ''), [icon(ic), h('span', 'gx-txt', [o2.text || label])], { type: 'button', 'aria-label': label, title: label });
-      b.addEventListener('click', (e) => { e.stopPropagation(); fn(b, e); });
+      b.addEventListener('click', (e) => { e.stopPropagation(); fn(b, e); if (o2.close && openPop === 'more') closePop(); });
       if (o2.need || o2.when) reg.push([b, o2.need, o2.when]);
       return b;
     }
@@ -200,12 +213,12 @@
     searchBtn.setAttribute('aria-haspopup', 'true'); searchBtn.setAttribute('aria-expanded', 'false');
     const filterBtn = btn('filter', 'Filter areas', () => togglePop('filter'), { need: 'setAreaFilter', cls: 'gx-hasdot' });
     filterBtn.setAttribute('aria-haspopup', 'true'); filterBtn.setAttribute('aria-expanded', 'false');
-    const homeBtn = btn('home', 'Go to current note', () => { closePop(); has('goHome') ? call('goHome') : (o.current && call('focusNode', o.current)); }, { when: () => has('goHome') || (o.current && has('focusNode')), text: 'Home' });
+    const homeBtn = btn('home', 'Go to current note', () => { closePop(); has('goHome') ? call('goHome') : (o.current && call('focusNode', o.current)); }, { when: () => has('goHome') || (o.current && has('focusNode')), text: 'Home', close: true });
     const randBtn = btn('random', 'Random note', () => {
       closePop();
       if (has('randomNote')) return call('randomNote');
       if (has('focusNode') && nodes.length) call('focusNode', nodes[Math.floor(Math.random() * nodes.length)].p);
-    }, { when: () => has('randomNote') || has('focusNode'), text: 'Random' });
+    }, { when: () => has('randomNote') || has('focusNode'), text: 'Random', close: true });
     const labelsBtn = btn('tag', 'Labels', () => {
       labelMode = LABEL_MODES[(LABEL_MODES.indexOf(labelMode) + 1) % LABEL_MODES.length];
       call('setLabelMode', labelMode); save(); paint(); toast('Labels: ' + LABEL_NAMES[labelMode]);
@@ -213,7 +226,7 @@
     const linksBtn = btn('link', 'Links', () => { links = !links; call('setLinksVisible', links); save(); paint(); toast(links ? 'Links shown' : 'Links hidden'); }, { need: 'setLinksVisible', text: 'Links' });
     const viewBtn = btn('cube', 'View angle', () => togglePop('view'), { need: 'setView', when: () => is3d, text: 'View' });
     viewBtn.setAttribute('aria-haspopup', 'true'); viewBtn.setAttribute('aria-expanded', 'false');
-    const tourBtn = btn('play', 'Start tour', () => { st.autoTour ? call('stopTour') : call('startTour'); if (!has('getState')) { st.autoTour = !st.autoTour; paint(); } }, { need: 'startTour', when: () => is3d, text: 'Tour' });
+    const tourBtn = btn('play', 'Start tour', () => { st.autoTour ? call('stopTour') : call('startTour'); if (!has('getState')) { st.autoTour = !st.autoTour; paint(); } }, { need: 'startTour', when: () => is3d, text: 'Tour', close: true });
     // 2D/3D switch with a sliding thumb
     const thumb = h('span', 'gx-thumb');
     const modeBtn = h('button', 'gx-btn gx-mode', [thumb, h('span', 'gx-m2', ['2D']), h('span', 'gx-m3', ['3D'])], { type: 'button', 'aria-label': 'Switch between 2D and 3D', title: '2D / 3D' });
@@ -221,9 +234,13 @@
     const fsOK = !!(host.requestFullscreen || host.webkitRequestFullscreen);
     const fsBtn = btn('full', 'Fullscreen', () => {
       const fs = document.fullscreenElement || document.webkitFullscreenElement;
-      try { if (fs) (document.exitFullscreen || document.webkitExitFullscreen).call(document); else (host.requestFullscreen || host.webkitRequestFullscreen).call(host); } catch (e) { /* denied */ }
-    }, { when: () => fsOK, text: 'Fullscreen' });
-    const expBtn = btn('download', 'Export as PNG', () => { closePop(); call('exportPng'); }, { need: 'exportPng', text: 'Export' });
+      const denied = () => toast('Fullscreen is not available here');
+      try {
+        const r = fs ? (document.exitFullscreen || document.webkitExitFullscreen).call(document) : (host.requestFullscreen || host.webkitRequestFullscreen).call(host);
+        if (r && r.catch) r.catch(denied);
+      } catch (e) { denied(); }
+    }, { when: () => fsOK, text: 'Fullscreen', close: true });
+    const expBtn = btn('download', 'Export as PNG', () => { closePop(); call('exportPng'); }, { need: 'exportPng', text: 'Export', close: true });
     const helpBtn = btn('help', 'Keyboard shortcuts and help', () => toggleHelp(true), { text: 'Help' });
     const toggleBtn = btn('sliders', 'Show or hide the toolbar', () => { prefs.collapsed = !prefs.collapsed; closePop(); save(); paint(); }, { cls: 'gx-toggle' });
     toggleBtn.setAttribute('aria-expanded', 'true');
@@ -366,8 +383,19 @@
     const jumpAll = h('button', 'graph-legend-item gx-all'); jumpAll.type = 'button'; jumpAll.dataset.all = '1'; jumpAll.setAttribute('aria-label', 'Show everything');
     const allNm = h('span', 'nm'); allNm.textContent = 'All'; jumpAll.append(allNm); leg.prepend(jumpAll);
     let here = null;
-    const markHere = () => { for (const x of leg.querySelectorAll('.graph-legend-item')) x.classList.toggle('here', x.dataset.all ? here === null : x.dataset.key === here); };
-    markHere();
+    // On a phone the row of areas scrolls sideways: fade the edge that hides more, and bring the chosen area into view.
+    const fades = () => { leg.classList.toggle('fade-l', leg.scrollLeft > 4); leg.classList.toggle('fade-r', leg.scrollLeft + leg.clientWidth < leg.scrollWidth - 4); };
+    leg.addEventListener('scroll', fades, { passive: true });
+    const legRo = new ResizeObserver(fades); legRo.observe(leg);
+    const markHere = () => {
+      let on = null;
+      for (const x of leg.querySelectorAll('.graph-legend-item')) { const is = x.dataset.all ? here === null : x.dataset.key === here; x.classList.toggle('here', is); if (is) on = x; }
+      if (on && leg.scrollWidth > leg.clientWidth + 2) {
+        const want = on.offsetLeft - (leg.clientWidth - on.offsetWidth) / 2;
+        leg.scrollTo({ left: Math.max(0, want), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      }
+    };
+    markHere(); fades();
     leg.addEventListener('click', (e) => {
       const it = e.target.closest('.graph-legend-item'); if (!it) return;
       if (it.dataset.all || it.dataset.key === here) { here = null; call('goHome'); }
@@ -500,7 +528,7 @@
     return {
       update,
       destroy() {
-        clearInterval(poll); clearTimeout(toastT); clearTimeout(tipTimer);
+        clearInterval(poll); clearTimeout(toastT); legRo.disconnect();
         document.removeEventListener('pointerdown', onDown, true); document.removeEventListener('keydown', onKey, true);
         document.removeEventListener('fullscreenchange', onFs); document.removeEventListener('webkitfullscreenchange', onFs);
         if (document.fullscreenElement === host) { try { document.exitFullscreen(); } catch (e) { /* ignore */ } }
@@ -509,5 +537,5 @@
     };
   }
 
-  window.GraphColors = { ui, pads, area, folderColor, legend, controls, hint, keys, wheelFactor, isTouch };
+  window.GraphColors = { ui, pads, reserved, area, folderColor, legend, controls, hint, keys, wheelFactor, isTouch };
 })();

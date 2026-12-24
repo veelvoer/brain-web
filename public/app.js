@@ -28,6 +28,7 @@
   Object.assign(window.ICONS, {
     'chevron-left': '<path d="m15 18-6-6 6-6" />',
     'image': '<rect width="18" height="18" x="3" y="3" rx="2" ry="2" /> <circle cx="9" cy="9" r="2" /> <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />',
+    'book-open': '<path d="M12 7v14" /> <path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z" />',
     'arrow-up': '<path d="m5 12 7-7 7 7" /> <path d="M12 19V5" />',
   });
   // The seven areas keep one fixed colour everywhere (tree, cards, search, graph legend); the colour itself lives in CSS via [data-area].
@@ -69,12 +70,15 @@
   /* ---------- toasts, modals, menus ---------- */
   function toast(msg, { action, onAction, error, ms = 5000 } = {}) {
     const box = $('#toasts');
+    // an identical toast is replaced, never stacked (its old Undo would be stale)
+    const dupe = $$('.toast', box).find((t) => t.firstChild.textContent === msg && !t.dataset.dead);
+    if (dupe) { if (action) dupe.remove(); else return; }
     const el = document.createElement('div');
     el.className = 'toast' + (error ? ' error' : '');
     el.innerHTML = `<span>${esc(msg)}</span>${action ? `<button class="toast-btn">${esc(action)}</button>` : ''}`;
     box.appendChild(el);
     requestAnimationFrame(() => el.classList.add('in'));
-    const kill = () => { el.classList.remove('in'); setTimeout(() => el.remove(), 180 * motion()); };
+    const kill = () => { el.dataset.dead = '1'; el.classList.remove('in'); setTimeout(() => el.remove(), 180 * motion()); };
     if (action) $('.toast-btn', el).onclick = () => { kill(); onAction && onAction(); };
     setTimeout(kill, ms);
   }
@@ -199,6 +203,8 @@
     S.pending = d.pending || 0;
     if (S.scope && !topDirs().some((x) => x.p === S.scope)) S.scope = '';
     renderScopes(); renderTree(); renderBadges();
+    // lists on the page (areas, folders) must show what just changed
+    if (['home', 'folder'].includes(S.route.name) && !layers.length) { const sc = $('.scroll'), top = sc ? sc.scrollTop : 0; if (S.route.name === 'home') viewHome(); else viewFolder(S.route.path); const n = $('.scroll'); if (n) n.scrollTop = top; }
   }
 
   /* ---------- shell ---------- */
@@ -588,13 +594,15 @@
     const notes = kids.filter((e) => e.t === 'f' && !/^readme\.md$/i.test(basename(e.p))).sort((a, b) => b.m - a.m);
     const imgs = kids.filter((e) => e.t === 'a' && IMG_RE.test(e.p)).sort((a, b) => a.p.localeCompare(b.p, undefined, { numeric: true }));
     const title = p.includes('/') ? basename(p) : pretty(basename(p));
+    const story = areaKey(p) === '06' && S.byPath.get(p + '/' + basename(p) + '.md');
+    const cover = areaKey(p) === '06' && p.includes('/') && imgs[0];
     const total = S.notes.filter((n) => n.p.startsWith(p + '/') && !isTemplate(n.p)).length;
     main.innerHTML = topbar(`<div class="crumbs"><strong>${esc(title)}</strong></div><div class="spacer"></div><button class="icon-btn" data-act="new-note-here" data-p="${esc(p)}" aria-label="New note here" title="New note here">${I('file-plus')}</button>`) + `
       <div class="scroll"><div class="page wide" data-area="${areaKey(p)}">
         ${trail(p, { self: true })}
-        <header class="hero"><h1 class="folder-title">${dotFor(p)}${esc(title)}</h1><p class="muted">${total} note${total === 1 ? '' : 's'}${imgs.length ? ` · ${imgs.length} photo${imgs.length === 1 ? '' : 's'}` : ''}</p></header>
+        <header class="hero"><h1 class="folder-title">${dotFor(p)}${esc(title)}</h1><p class="muted">${total} note${total === 1 ? '' : 's'}${imgs.length ? ` · ${imgs.length} photo${imgs.length === 1 ? '' : 's'}` : ''}</p>${story ? `<a class="btn primary read-story" href="${noteHash(story.p)}">${I('book-open')}<span>Read the story</span></a>` : ''}</header>${cover ? `<img class="note-cover" src="${rawUrl(cover.p)}" alt="" decoding="async">` : ''}
         ${subs.length ? `<section><h2>Folders</h2><div class="cards">${subs.map((d) => folderCard(d)).join('')}</div></section>` : ''}
-        ${notes.length ? `<section><h2>Notes</h2><ul class="list">${notes.map((n) => itemRow(n, { sub: false })).join('')}</ul></section>` : ''}
+        ${notes.filter((n) => !story || n.p !== story.p).length ? `<section><h2>Notes</h2><ul class="list">${notes.filter((n) => !story || n.p !== story.p).map((n) => itemRow(n, { sub: false })).join('')}</ul></section>` : ''}
         ${imgs.length ? `<section><h2>Photos</h2><div class="photos gal" data-n="4">${imgs.map((a) => `<figure class="ph"><img src="${rawUrl(a.p)}" alt="${esc(noExt(basename(a.p)))}" loading="lazy" decoding="async">${captionFromName(basename(a.p)) ? `<figcaption>${esc(captionFromName(basename(a.p)))}</figcaption>` : ''}</figure>`).join('')}</div></section>` : ''}
         ${!subs.length && !notes.length && !imgs.length ? '<p class="empty">This folder is empty.</p>' : ''}
       </div></div>`;
@@ -810,7 +818,7 @@
       <div class="note-card warn">${I('key-round')}<span>Copy the key now. It is shown only once and cannot be recovered; if you lose it, revoke the connection and make a new one.</span></div>
       ${codeBlock('Key', token)}
       ${codeBlock('Server address', url)}
-      <p class="muted small">Send the key as <b>Authorization: Bearer</b> header. For apps that only accept a single address and cannot send headers, use the address below instead (the key is part of it, so keep it private).</p>
+      <p class="muted small">Send the key in an <b>Authorization: Bearer</b> header. For apps that only accept a single address and cannot send headers, use the address below instead (the key is part of it, so keep it private).</p>
       ${codeBlock('Address with key', url + '/' + token)}
       <details><summary>${I('chevron-right', 'chev')}Gemini CLI settings.json</summary>${codeBlock('settings.json', gemini)}</details>
       <details><summary>${I('chevron-right', 'chev')}Claude Code</summary>${codeBlock('Terminal command', claude)}</details>
@@ -837,7 +845,7 @@
   async function viewGraph() {
     if (S.graph) { try { S.graph.destroy(); } catch (e) { /* already gone */ } S.graph = null; }   // re-render (2D <-> 3D): free the old graph and its toolbar first
     const main = $('#main');
-    main.innerHTML = topbar(`<div class="crumbs"><strong>Graph</strong></div><div class="spacer"></div><button class="icon-btn" data-act="g-reset" aria-label="Fit all" title="Fit all">${I('maximize')}</button>`) + `<div class="graph" id="graph"></div>`;
+    main.innerHTML = topbar(`<div class="crumbs"><strong>Graph</strong></div>`) + `<div class="graph" id="graph"></div>`;
     try {
       const d = await api('/api/graph');
       if (S.route.name !== 'graph') return;
@@ -914,6 +922,34 @@
     } catch { /* ignore */ }
   }
 
+  // A trip note told day by day ("### Dag 1, zaterdag 19 december: de rit") becomes a timeline: one block per day on a rail.
+  const DAY_RE = /^(dag|day)\s+(\d+)\s*[,:.\-–]?\s*(.*)$/i;
+  function buildTimeline(md) {
+    const heads = $$('h3', md).filter((h) => h.parentElement === md && DAY_RE.test(h.textContent.trim()));
+    if (!heads.length) return;
+    md.classList.add('has-timeline');
+    heads.forEach((h) => {
+      const m = DAY_RE.exec(h.textContent.trim());
+      const word = m[1][0].toUpperCase() + m[1].slice(1).toLowerCase();
+      const rest = m[3].trim();
+      let date = '', title = rest;
+      const c = rest.indexOf(':');
+      if (c > 0) { date = rest.slice(0, c).trim(); title = rest.slice(c + 1).trim(); } else if (/\d/.test(rest)) { date = rest; title = ''; }
+      const day = document.createElement('section');
+      day.className = 'day';
+      const head = document.createElement('div');
+      head.className = 'day-head';
+      head.innerHTML = `<span class="day-badge">${esc(word)} ${esc(m[2])}</span>${date ? `<span class="day-date">${esc(date)}</span>` : ''}`;
+      h.textContent = title || `${word} ${m[2]}`;
+      h.classList.add('day-title');
+      const nodes = [];
+      for (let n = h.nextElementSibling; n && !/^H[12]$/.test(n.tagName) && !(n.tagName === 'H3' && heads.includes(n)); n = n.nextElementSibling) nodes.push(n);
+      h.before(day);
+      day.append(head, h, ...nodes);
+    });
+  }
+  const coverFor = (p) => (areaKey(p) === '06' && p.split('/').length === 3 ? firstImageUnder(dirname(p)) : null);
+
   function viewRead(heading) {
     const n = S.note, main = $('#main');
     const fm = MD.parseFrontmatter(n.text);
@@ -925,8 +961,9 @@
     const words = (body.match(/[\p{L}\p{N}'’-]+/gu) || []).length;
     const meta = props.map(([k, v]) => `<span class="prop"><b>${esc(k)}</b>${esc(v.join(', '))}</span>`).join('')
       + fm.tags.map((t) => `<a class="tag" href="#/search/${encodeURIComponent('#' + t)}">#${esc(t)}</a>`).join('');
-    main.innerHTML = noteTopbar(n, false) + `<div class="scroll" id="scroll"><article class="page" data-area="${areaKey(n.p)}">${trail(n.p)}<h1 class="title">${esc(titleOf(n.p))}</h1>${meta ? `<div class="meta">${meta}</div>` : ''}<p class="byline">${words} words · ${Math.max(1, Math.round(words / 200))} min read · edited ${ago(n.m)}</p><div id="toc-slot"></div><div class="md" id="md">${body.trim() ? html : '<p class="empty">This note is empty. Press Edit to start writing.</p>'}</div><div class="related inline-only" id="related"></div></article></div>`;
+    main.innerHTML = noteTopbar(n, false) + `<div class="scroll" id="scroll"><article class="page" data-area="${areaKey(n.p)}">${trail(n.p)}<h1 class="title">${esc(titleOf(n.p))}</h1>${meta ? `<div class="meta">${meta}</div>` : ''}<p class="byline">${words} words · ${Math.max(1, Math.round(words / 200))} min read · edited ${ago(n.m)}</p>${coverFor(n.p) ? `<img class="note-cover" src="${rawUrl(coverFor(n.p).p)}" alt="" decoding="async">` : ''}<div id="toc-slot"></div><div class="md" id="md">${body.trim() ? html : '<p class="empty">This note is empty. Press Edit to start writing.</p>'}</div><div class="related inline-only" id="related"></div></article></div>`;
     S.outline = MD.enhance($('#md'), toggleTaskAt);
+    buildTimeline($('#md'));
     $$('#md img').forEach((im) => { if (!im.closest('a')) im.classList.add('zoomable'); im.addEventListener('error', () => im.classList.add('broken'), { once: true }); });
     const real = S.outline.filter((o) => o.level > 1 || S.outline.length > 1);
     if (real.length >= 3) $('#toc-slot').innerHTML = `<details class="toc inline-only"><summary>${I('list')}<span>On this page</span><span class="count">${real.length}</span>${I('chevron-right', 'chev')}</summary><ul class="outline">${S.outline.map((o, i) => `<li><button data-outline="${i}" class="lvl${o.level}">${esc(o.text)}</button></li>`).join('')}</ul></details>`;
@@ -1228,7 +1265,7 @@
     const actions = [
       { type: 'action', icon: 'file-plus', title: 'New note', run: () => newNoteDialog() },
       { type: 'action', icon: 'house', title: 'Home', run: () => go('#/') },
-      { type: 'action', icon: 'sparkles', title: 'Captured', run: () => go('#/inbox') },
+      { type: 'action', icon: 'inbox', title: 'Inbox', run: () => go('#/inbox') },
       { type: 'action', icon: 'network', title: 'Graph view', run: () => go('#/graph') },
     ];
     const hl = (t, q) => {
@@ -1240,7 +1277,7 @@
       const pool = S.notes.filter((n) => !isTemplate(n.p));
       let notes;
       if (!q) notes = S.recent.map((p) => S.byPath.get(p)).filter(Boolean).slice(0, 6).concat(pool.slice().sort((a, b) => b.m - a.m).slice(0, 6)).filter((n, i, a) => a.findIndex((x) => x.p === n.p) === i).slice(0, 8);
-      else notes = pool.map((n) => ({ n, s: matchNote(q, n) })).filter((x) => x.s >= 0).sort((a, b) => b.s - a.s).slice(0, 10).map((x) => x.n);
+      else notes = pool.map((n) => ({ n, s: matchNote(q.replace(/^#/, ''), n) })).filter((x) => x.s >= 0).sort((a, b) => b.s - a.s).slice(0, 10).map((x) => x.n);
       items = [];
       for (const n of notes) { const c = content.find((r) => r.p === n.p); items.push({ type: 'note', icon: 'file-text', p: n.p, title: titleOf(n.p), sub: prettyPath(dirname(n.p)), snip: c && c.snippets[0] && c.snippets[0].text }); }
       if (q) for (const r of content) if (!isTemplate(r.p) && !items.some((i) => i.p === r.p)) items.push({ type: 'content', icon: 'file-text', p: r.p, title: titleOf(r.p), sub: prettyPath(dirname(r.p)), snip: r.snippets[0] && r.snippets[0].text });
@@ -1269,7 +1306,7 @@
     input.addEventListener('input', () => {
       sel = 0; build();
       clearTimeout(timer);
-      const q = input.value.trim();
+      const q = input.value.trim().replace(/^#/, '');
       if (q.length < 2) { content = []; return; }
       timer = setTimeout(async () => {
         const my = ++token;
@@ -1334,6 +1371,22 @@
       if (s <= 1.01) { s = 1; tx = 0; ty = 0; } else clampPan();
       apply(true);
     };
+    let sliding = false;
+    const slide = (n, dir) => {
+      if (!multi) return;
+      if (motion() === 0 || s > 1.01) { show(n); return; }
+      if (sliding) return;
+      sliding = true;
+      img.classList.add('out');
+      tx = -dir * Math.min(innerWidth * 0.4, 260); ty = 0; apply(true);
+      setTimeout(() => {
+        show(n);
+        img.classList.remove('anim'); tx = dir * 80; apply();
+        void img.offsetWidth;
+        img.classList.remove('out'); tx = 0; apply(true);
+        sliding = false;
+      }, 140 * motion());
+    };
     const layer = {
       isLightbox: true,
       close(fromPop) {
@@ -1350,8 +1403,8 @@
     };
     const onPop = () => layer.close(true);
     const onKey = (e) => {
-      if (e.key === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); if (multi) show(i + 1); }
-      else if (e.key === 'ArrowLeft') { e.preventDefault(); e.stopPropagation(); if (multi) show(i - 1); }
+      if (e.key === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); slide(i + 1, 1); }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); e.stopPropagation(); slide(i - 1, -1); }
       else if (e.key === '+' || e.key === '=') zoomAt(s * 1.4, innerWidth / 2, innerHeight / 2);
       else if (e.key === '-') zoomAt(s / 1.4, innerWidth / 2, innerHeight / 2);
       else if (e.key === '0') zoomAt(1, innerWidth / 2, innerHeight / 2);
@@ -1369,8 +1422,8 @@
       const b = e.target.closest('[data-lb]');
       if (!b) return;
       if (b.dataset.lb === 'close') layer.close();
-      else if (b.dataset.lb === 'next') show(i + 1);
-      else if (b.dataset.lb === 'prev') show(i - 1);
+      else if (b.dataset.lb === 'next') slide(i + 1, 1);
+      else if (b.dataset.lb === 'prev') slide(i - 1, -1);
     });
     stage.addEventListener('wheel', (e) => { e.preventDefault(); zoomAt(s * Math.exp(-e.deltaY * 0.0018), e.clientX, e.clientY); }, { passive: false });
     const dist = () => { const [a, b] = [...pts.values()]; return Math.hypot(a.x - b.x, a.y - b.y) || 1; };
@@ -1405,14 +1458,19 @@
         wrap.style.removeProperty('--lb-fade');
         const now = Date.now();
         if (now - lastTap < 320) { lastTap = 0; zoomAt(s > 1.01 ? 1 : 2.5, e.clientX, e.clientY); }
-        else { lastTap = now; if (s <= 1.01 && !e.target.closest('img')) layer.close(); }
+        else {
+          lastTap = now;
+          const r = img.getBoundingClientRect();
+          const onImg = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+          if (s <= 1.01 && !onImg) layer.close();
+        }
         g = null; return;
       }
       if (g && g.type === 'drag' && s <= 1.01) {
         const dx = g.dx || 0, dy = g.dy || 0;
         wrap.style.removeProperty('--lb-fade');
         if (Math.abs(dy) > 110 && Math.abs(dy) > Math.abs(dx)) { layer.close(); g = null; return; }
-        if (multi && Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy)) { g = null; show(i + (dx < 0 ? 1 : -1)); return; }
+        if (multi && Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy)) { g = null; slide(i + (dx < 0 ? 1 : -1), dx < 0 ? 1 : -1); return; }
         tx = 0; ty = 0; apply(true);
       } else if (pts.size === 1) {
         const [p] = [...pts.values()];
@@ -1536,12 +1594,12 @@
     tree.addEventListener('keydown', (e) => {
       const row = e.target.closest && e.target.closest('.row');
       if (!row || e.target !== row || !['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;
-      const rows = $('.row', tree), i = rows.indexOf(row);
+      const rows = $$('.row', tree), i = rows.indexOf(row);
       if (e.key === 'ArrowDown' && rows[i + 1]) { e.preventDefault(); rows[i + 1].focus(); }
       else if (e.key === 'ArrowUp' && rows[i - 1]) { e.preventDefault(); rows[i - 1].focus(); }
       else if (row.dataset.t === 'd') {
         const open = S.expanded.has(row.dataset.p);
-        if ((e.key === 'ArrowRight' && !open) || (e.key === 'ArrowLeft' && open)) { e.preventDefault(); const p = row.dataset.p; toggleDir(p); const nr = $('#tree .row').find((x) => x.dataset.p === p); nr && nr.focus(); }
+        if ((e.key === 'ArrowRight' && !open) || (e.key === 'ArrowLeft' && open)) { e.preventDefault(); const p = row.dataset.p; toggleDir(p); const nr = $$('#tree .row').find((x) => x.dataset.p === p); nr && nr.focus(); }
       }
     });
     // phones: long-press a row for its menu (rename, move, delete)
@@ -1570,7 +1628,10 @@
       }
       sw = null;
     }, { passive: true });
+    const sc = $('#scopes');
+    if (sc) sc.addEventListener('wheel', (e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { sc.scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
     window.addEventListener('hashchange', renderRoute);
+    window.addEventListener('online', () => { if (S.note && S.note.dirty && !conflict) save(); poll(); });
     window.addEventListener('pagehide', () => { if (S.note && S.note.dirty) save({ keepalive: true }); });
     document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); else { poll(); refreshGoogle(); } });
     matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { applyTheme(); });
@@ -1677,7 +1738,7 @@
     $('#app').innerHTML = `<div class="login"><form class="login-card" id="login-form">
       <div class="login-icon">${I('lock')}</div><h1>Brain</h1><p class="muted">Your private second brain. Enter your password to continue.</p>
       <input type="password" name="password" placeholder="Password" autocomplete="current-password" aria-label="Password" required>
-      <p class="err" id="login-err" ${msg ? '' : 'hidden'}>${esc(msg || '')}</p>
+      <p class="err" id="login-err" role="alert" ${msg ? '' : 'hidden'}>${esc(msg || '')}</p>
       <button class="btn primary wide">Unlock</button></form></div>`;
     const form = $('#login-form');
     $('input', form).focus();
@@ -1697,7 +1758,7 @@
 
   async function boot() {
     applyTheme();
-    try { await api('/api/me'); } catch (e) { if (e.status === 401) return; $('#app').innerHTML = `<div class="login"><div class="login-card"><h1>Can’t reach the server</h1><p class="muted">${esc(e.message)}</p><button class="btn primary wide" onclick="location.reload()">Try again</button></div></div>`; return; }
+    try { await api('/api/me'); } catch (e) { if (e.status === 401) return; $('#app').innerHTML = `<div class="login"><div class="login-card"><h1>Can’t reach the server</h1><p class="muted">${esc(e.message)}</p><button class="btn primary wide" id="retry">Try again</button></div></div>`; $('#retry').onclick = () => location.reload(); window.addEventListener('online', () => location.reload(), { once: true }); return; }
     buildShell();
     applyTheme();
     refreshGoogle();

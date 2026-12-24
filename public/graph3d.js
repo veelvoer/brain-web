@@ -142,7 +142,7 @@
       const maxAniso = Math.min(4, renderer.capabilities.getMaxAnisotropy ? renderer.capabilities.getMaxAnisotropy() : 1);
       const V3 = THREE.Vector3;
       const phone = (wrap.clientWidth || 800) < 600;
-      const SC = phone ? 1.5 : 1;   // bigger balls on phones
+      const SC = phone ? 1.3 : 1;   // bigger balls on phones
 
       // ---------- theme ----------
       const col = { bg: new THREE.Color(), text: new THREE.Color(), muted: new THREE.Color(), accent: new THREE.Color(), bgCss: '#111214', textCss: '#ececee', light: false };
@@ -167,12 +167,12 @@
       // and the folders sit on a flat disc around the largest folder.
       const members = clusters.map((c, ci) => nodes.map((n, i) => i).filter((i) => cl[i] === ci).sort((a, b) => deg[b] - deg[a] || (a - b)));
       const clOrder = clusters.map((c, ci) => ci).sort((a, b) => members[b].length - members[a].length || (a - b));
-      const rad = members.map((m) => 9 + 18 * Math.sqrt(Math.max(1, m.length - 0.5)) * 0.95);
+      const rad = members.map((m) => 9 + 26 * Math.sqrt(Math.max(1, m.length - 0.5)) * 0.98);
       // A flat "table": every area has its own fixed spot on a ring, its folders packed together, notes lying flat.
       const areaAngle = {};
       (function layout3d() {
         const GOLD = Math.PI * (3 - Math.sqrt(5));
-        const SPACE = 18;
+        const SPACE = 26;
         const RANK = ['00_System', '01_Personal', '02_Design_Rules', '03_Ideas', '04_Projects', '05_School', '06_Memories'];
         const rk = (k) => { const i = RANK.indexOf(k); return i < 0 ? 99 : i; };
         const groups = areaKeys.map((key) => {
@@ -265,6 +265,17 @@
       hiLines.frustumCulled = false; hiLines.renderOrder = -4; hiLines.visible = false;
       scene.add(hiLines);
 
+      // ---------- leader lines for names that had to move away from their ball ----------
+      const leadGeo = new THREE.BufferGeometry();
+      const leadPos = new Float32Array(N * 6), leadCol = new Float32Array(N * 6);
+      leadGeo.setAttribute('position', new THREE.BufferAttribute(leadPos, 3).setUsage(THREE.DynamicDrawUsage));
+      leadGeo.setAttribute('color', new THREE.BufferAttribute(leadCol, 3).setUsage(THREE.DynamicDrawUsage));
+      leadGeo.setDrawRange(0, 0);
+      const leadMat = new THREE.LineBasicMaterial({ vertexColors: true, depthTest: false, depthWrite: false, fog: false });
+      const leadLines = new THREE.LineSegments(leadGeo, leadMat);
+      leadLines.frustumCulled = false; leadLines.renderOrder = 9; leadLines.visible = false;
+      scene.add(leadLines);
+
       // ---------- sprites: halos, rings ----------
       const mkTex = (size, draw) => {
         const c = document.createElement('canvas'); c.width = c.height = size;
@@ -298,16 +309,30 @@
       const FN = Math.ceil(14 * PR0), FF = Math.ceil(24 * PR0);   // font px in the texture: 1:1 at the biggest size we ever show
       const mctx = document.createElement('canvas').getContext('2d');
       const fontOf = (F, bold) => `${bold ? 700 : 600} ${F}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
+      // Long note names wrap to two lines, so they take half the width and fit between neighbours.
+      const splitName = (text) => {
+        if (text.length <= 15 || !text.includes(' ')) return [text];
+        const words = text.split(' ');
+        let best = null;
+        for (let k = 1; k < words.length; k++) {
+          const a = words.slice(0, k).join(' '), b = words.slice(k).join(' ');
+          const sc = Math.max(a.length, b.length);
+          if (!best || sc < best.sc) best = { sc, l: [a, b] };
+        }
+        return best.l;
+      };
       const makeLabel = (text, kind) => {
         const F = kind === 'f' ? FF : FN, bold = kind === 'f';
         mctx.font = fontOf(F, bold);
-        const w = Math.ceil(mctx.measureText(text).width + F * 0.7), h = Math.ceil(F * 1.4);
-        return { text, kind, F, bold, w, h, aspect: w / h, sp: null, a: 0, ta: 0, used: 0, hex: null };
+        const lines = kind === 'f' ? [text] : splitName(text);
+        let tw = 0; for (const ln of lines) tw = Math.max(tw, mctx.measureText(ln).width);
+        const w = Math.ceil(tw + F * 0.7), lh = Math.ceil(F * 1.4), h = lh * lines.length;
+        return { text, lines, kind, F, bold, w, h, lh, aspect: w / h, nl: lines.length, dx: 0, sp: null, a: 0, ta: 0, used: 0, hex: null };
       };
       const nodeLabels = nodes.map((n) => {
         const title = label ? label(n.p) : n.p;
         const name = String(title).split('/').pop().replace(/\.md$/i, '');
-        const l = makeLabel(name.length > 28 ? name.slice(0, 27) + '…' : name, 'n');
+        const l = makeLabel(name.length > 44 ? name.slice(0, 43) + '…' : name, 'n');
         l.title = String(title); return l;
       });
       const folderLabels = clusters.map((c) => makeLabel(clusterName(c), 'f'));
@@ -316,10 +341,11 @@
         const c = document.createElement('canvas'); c.width = lb.w; c.height = lb.h;
         const g = c.getContext('2d');
         g.font = fontOf(lb.F, lb.bold); g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
-        g.lineWidth = lb.F * 0.2; g.strokeStyle = col.bgCss; g.globalAlpha = 0.85; g.strokeText(lb.text, lb.w / 2, lb.h / 2 + lb.F * 0.04);
+        g.lineWidth = lb.F * 0.2; g.strokeStyle = col.bgCss; g.globalAlpha = 0.85; const yAt = (j) => lb.lh * (j + 0.5) + lb.F * 0.04;
+        lb.lines.forEach((ln, j) => g.strokeText(ln, lb.w / 2, yAt(j)));
         g.globalAlpha = 1;
         if (lb.kind === 'f') { const cc = colorOfCluster[ci].clone(); if (col.light) cc.offsetHSL(0, 0.05, -0.2); g.fillStyle = '#' + cc.getHexString(THREE.SRGBColorSpace); } else g.fillStyle = col.textCss;
-        g.fillText(lb.text, lb.w / 2, lb.h / 2 + lb.F * 0.04);
+        lb.lines.forEach((ln, j) => g.fillText(ln, lb.w / 2, yAt(j)));
         const tex = new THREE.CanvasTexture(c);
         tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = maxAniso; tex.generateMipmaps = true;
         tex.minFilter = THREE.LinearMipmapLinearFilter; tex.magFilter = THREE.LinearFilter;
@@ -496,7 +522,7 @@
       function poseFor(ids, yaw, pitch, o = {}) {
         const sp = o.spread !== undefined ? o.spread : spread;
         const pd = padsOf(W), padT = pd.top, padB = pd.bottom;
-        const hwPx = Math.max(40, W / 2 - 14), huPx = Math.max(60, (H - padT - padB) / 2 - 8);
+        const hwPx = Math.max(40, (W - (pd.left || 0)) / 2 - 14), huPx = Math.max(60, (H - padT - padB) / 2 - 8);
         const b = basisOf(yaw, pitch, _b);
         if (!ids.length) ids = order.slice();
         const X = [], Y = [], Z = [];
@@ -517,7 +543,7 @@
           const ppu = ppuAt(d), wl = (px) => px / ppu;
           const items = [];
           ids.forEach((i, k) => {
-            const r = bs[i], lh = wl(fsN * 1.3), lw = (nodeLabels[i].aspect * lh) * 0.5;
+            const r = bs[i], lh = wl(fsN * 1.3 * nodeLabels[i].nl), lw = (nodeLabels[i].aspect * lh) * 0.5;
             items.push([X[k] - Math.max(lw, r), Y[k] - r - lh - wl(2), X[k] + Math.max(lw, r), Y[k] + r, Z[k]]);
           });
           if (o.folders !== false) for (const c of cset) {
@@ -535,7 +561,8 @@
           d = Math.min(d * 1.02, 6000);
         }
         if (o.minR) d = Math.max(d, (o.minR * H) / (2 * tanH * Math.min(hwPx, huPx)));
-        const target = new V3().addScaledVector(b.right, cx).addScaledVector(b.up, cy + (padT - padB) / 2 / ppuAt(d)).addScaledVector(b.dir, zc);
+        d = Math.max(d, H / (2 * tanH * (phone ? 3.2 : 3.8)));   // never closer than balls of about 20 px: a giant ball is not a better view
+        const target = new V3().addScaledVector(b.right, cx - ((pd.left || 0) / 2) / ppuAt(d)).addScaledVector(b.up, cy + (padT - padB) / 2 / ppuAt(d)).addScaledVector(b.dir, zc);
         return { dist: d, target };
       }
       const visibleIds = () => { const r = []; for (let i = 0; i < N; i++) if (filterVis[cl[i]]) r.push(i); return r; };
@@ -580,6 +607,33 @@
         focusIds(ids, { minR: 17 });
         emit(true);
       };
+      // Zoom in as far as the names need: when a group is too big for its names to fit between the balls on this screen, come closer instead.
+      const capDist = (ids, p) => {
+        if (ids.length < 4) return p;
+        const nn = ids.map((a) => { let b = 1e9; for (const j of ids) if (j !== a) b = Math.min(b, pos[a].distanceTo(pos[j])); return b; }).sort((x, y) => x - y);
+        const med = nn[Math.floor(nn.length / 2)] || 20;
+        const dmax = (med * H) / (2 * tanH * (phone ? 40 : 34));
+        if (p.dist > dmax) p.dist = Math.max(dmax, 30);
+        return p;
+      };
+      // Of eight directions to look from, the one that frames the group closest (the area's own direction wins unless another is clearly better).
+      const bestYaw = (ids, pitch, preferred, opts) => {
+        let best = preferred, bd = poseFor(ids, preferred, pitch, opts).dist;
+        for (let k = 1; k < 8; k++) {
+          const y = preferred + k * Math.PI / 4, d = poseFor(ids, y, pitch, opts).dist * 1.08;
+          if (d < bd) { bd = d; best = y; }
+        }
+        return best;
+      };
+      const focusClusterIdx = (c) => {
+        const ids = members[c].filter((i) => filterVis[cl[i]]); if (!ids.length) return false;
+        const pitch = 1.1, yaw = bestYaw(ids, pitch, areaAngle[clArea[c]] || 0, { minR: 22 });
+        const p = capDist(ids, poseFor(ids, yaw, pitch, { minR: 22 }));
+        if (p.dist > cam.dist * 0.95) return false;   // would not zoom in
+        stopTour(); touched = true; S.view = null; spot = ids;
+        flyTo({ yaw, pitch, dist: p.dist, target: p.target }); poke(); emit(true);
+        return true;
+      };
       const clusterIds = (dir) => {   // the folder itself plus everything below it (an area key like '04_Projects' covers the whole area)
         const d = String(dir || '').replace(/\/+$/, '');
         let ids = [];
@@ -613,20 +667,20 @@
 
       // ---------- picking (uses the screen positions of the last frame) ----------
       let mx = 0, my = 0;
-      const pickNode = (px, py, radius) => {
+      const pickNode = (px, py, radius, ballsOnly, labelsOnly) => {
         const r = el.getBoundingClientRect(); const x = px - r.left, y = py - r.top;
         let best = -1, bestD = 1e18;
-        for (let i = 0; i < N; i++) {
+        for (let i = 0; i < N && !labelsOnly; i++) {
           if (op[i] < 0.3 || zvA[i] <= 0.05) continue;
           const dx = scrX[i] - x, dy = scrY[i] - y, d2 = dx * dx + dy * dy, tol = Math.max(radius, rPx[i] + 5);
           if (d2 > tol * tol) continue;
           const score = d2 - (rPx[i] * rPx[i]) * 0.5 + zvA[i] * 0.001;
           if (score < bestD) { bestD = score; best = i; }
         }
-        if (best < 0) for (let i = 0; i < N; i++) {   // a tap on a note's name counts as a tap on the note
+        if (best < 0 && !ballsOnly) for (let i = 0; i < N; i++) {   // a tap on a note's name counts as a tap on the note
           const lb = nodeLabels[i];
           if (!lb.sp || !lb.sp.visible || lb.a < 0.4 || zvA[i] <= 0.05) continue;
-          if (Math.abs(x - scrX[i]) <= (lb.hPx * lb.aspect) / 2 && Math.abs(y - scrY[i] - lb.off) <= lb.hPx / 2) return i;
+          if (Math.abs(x - scrX[i] - (lb.dx || 0)) <= (lb.hPx * lb.aspect) / 2 && Math.abs(y - scrY[i] - lb.off) <= lb.hPx / 2) return i;
         }
         return best;
       };
@@ -634,14 +688,17 @@
       const pickFolder = (px, py) => {
         const r = el.getBoundingClientRect(); const x = px - r.left, y = py - r.top;
         for (let c = 0; c < C; c++) { const b = labelBox[c]; if (b && folderLabels[c].a > 0.2 && x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3]) return c; }
-        // Far away: the colored halo itself is a button too.
-        let best = -1, bd = 1e18;
+        // The colored halo is a button too: a click anywhere inside it zooms into that folder (the smallest halo under the pointer wins),
+        // unless the halo already fills the screen.
+        const lim = Math.min(W, H) * 0.48;
+        let best = -1, bd = 1e18, near = -1, nd = 1e18;
         for (let c = 0; c < C; c++) {
-          const hb = haloBox[c]; if (!hb || cv[c] < 0.5 || hb[2] > 230) continue;
-          const d2 = (hb[0] - x) * (hb[0] - x) + (hb[1] - y) * (hb[1] - y);
-          if (d2 < hb[2] * hb[2] && d2 < bd) { bd = d2; best = c; }
+          const hb = haloBox[c]; if (!hb || cv[c] < 0.5 || hb[2] > lim) continue;
+          const d = Math.hypot(hb[0] - x, hb[1] - y);
+          if (d <= hb[2] && hb[2] < bd) { bd = hb[2]; best = c; }          // inside: the smallest halo wins
+          else if (d <= Math.max(hb[2], 14) + 14 && d < nd) { nd = d; near = c; }   // just outside (a thumb or a bit of jitter): the nearest one
         }
-        return best;
+        return best >= 0 ? best : near;
       };
       const haloBox = [];   // [sx, sy, radiusPx]
 
@@ -658,14 +715,34 @@
         if (!tour) return;
         tour = null; spot = null; S.autoTour = false; emit(true);
       }
+      // A folder whose names do not fit on this screen at a readable size is visited in slices (pie wedges), so every name gets its turn.
+      function tourParts(ci) {
+        const ids = members[ci].filter((i) => filterVis[cl[i]]);
+        const whole = poseFor(ids, 0, 1.15, { minR: 14 });
+        const q = Math.min(4, Math.ceil(whole.dist / Math.max(1, capDist(ids, { dist: 1e9 }).dist) - 0.15));
+        if (ids.length < 6 || q < 2) return [ids];
+        const c0 = cen[ci];
+        const sorted = ids.slice().sort((x, y) => Math.atan2(pos[x].z - c0.z, pos[x].x - c0.x) - Math.atan2(pos[y].z - c0.z, pos[y].x - c0.x));
+        const parts = [], per = Math.ceil(sorted.length / q);
+        for (let s = 0; s < sorted.length; s += per) parts.push(sorted.slice(s, s + per));
+        return parts;
+      }
       function tourNext() {
         if (!tour) return;
-        tour.k = (tour.k + 1) % tour.steps.length;
-        const st = tour.steps[tour.k];
+        let st = tour.steps[tour.k];
+        if (!(st && st.parts && st.sub < st.parts.length)) {
+          tour.k = (tour.k + 1) % tour.steps.length;
+          st = tour.steps[tour.k];
+          if (!st.all) { st.parts = tourParts(st.ci); st.sub = 0; }
+        }
         const dir = tour.k % 2 ? 1 : -1;
-        let yaw = 0.22 * dir, pitch = 1.15, ids;
-        if (st.all) { ids = visibleIds(); yaw = HOME.yaw; pitch = HOME.pitch; } else { ids = members[st.ci]; yaw = areaAngle[clArea[st.ci]] + 0.15 * dir; }
-        const p = poseFor(ids.length ? ids : order, yaw, pitch, { minR: 14 });
+        let yaw = 0.22 * dir, pitch = 1.15, ids, p;
+        if (st.all) { ids = visibleIds(); yaw = HOME.yaw; pitch = HOME.pitch; p = poseFor(ids.length ? ids : order, yaw, pitch, { minR: 14 }); }
+        else {
+          ids = st.parts[st.sub++]; yaw = bestYaw(ids.length ? ids : order, pitch, areaAngle[clArea[st.ci]], { minR: 14 }) + 0.15 * dir;
+          p = poseFor(ids.length ? ids : order, yaw, pitch, { minR: 14 });
+          if (st.parts.length > 1) p = capDist(ids, p);
+        }
         tour.phase = 'fly';
         spot = st.all ? null : ids;
         flyTo({ yaw, pitch, dist: p.dist, target: p.target }, { dur: 1700, done: () => { if (tour) { tour.phase = 'dwell'; tour.t0 = performance.now(); tour.baseYaw = cam.yaw; tour.basePitch = cam.pitch; } } });
@@ -708,27 +785,19 @@
         const placeNote = (i, check, balls) => {
           const lb = nodeLabels[i];
           if (zvA[i] <= 0.05) return false;
-          const fs = fsFor(i) + (i === f ? 1 : 0), hPx = fs * 1.4, wPx = hPx * lb.aspect;
+          const fs = fsFor(i) + (i === f ? 1 : 0), hPx = fs * 1.4 * lb.nl, wPx = hPx * lb.aspect;
           const off = rPx[i] + hPx * 0.5 - 1;
           const cx = scrX[i], cy = scrY[i] + off;
           if (cx + wPx / 2 < -4 || cx - wPx / 2 > W + 4 || cy + hPx / 2 < -4 || cy - hPx / 2 > H + 4) return false;
-          const b = [cx - wPx * 0.46, cy - fs * 0.58, cx + wPx * 0.46, cy + fs * 0.58];
+          const b = [cx - wPx * 0.46, cy - hPx * 0.41, cx + wPx * 0.46, cy + hPx * 0.41];
           if (check && collides(b[0], b[1], b[2], b[3])) return false;
           if (balls) for (let j = 0; j < N; j++) { if (j === i || op[j] < 0.3 || rPx[j] < 2.5) continue; const rr = rPx[j] * 0.92; if (scrX[j] + rr > b[0] && scrX[j] - rr < b[2] && scrY[j] + rr > b[1] && scrY[j] - rr < b[3]) return false; }
           placed.push(b);
           lb.ta = Math.min(1, op[i] * (check ? 1 : 1));
-          lb.fs = fs; lb.hPx = hPx; lb.off = off;
+          lb.fs = fs; lb.hPx = hPx; lb.off = off; lb.dx = 0; lb.lead = null;
           return true;
         };
         forced.forEach((i, k) => placeNote(i, k > 1 && i !== curIdx, false));
-        if (spot && !far()) for (const i of [...spot].sort((a, b) => scrY[a] - scrY[b])) {
-          const lb = nodeLabels[i];
-          if (lb.ta > 0 || op[i] < 0.3 || zvA[i] <= 0.05) continue;
-          const fs = clamp(fsFor(i), 11, 14), hPx = fs * 1.4, wPx = hPx * lb.aspect;
-          let off = rPx[i] + hPx * 0.5 - 1, b;
-          for (let t = 0; t < 6; t++, off += hPx * 0.85) { b = [scrX[i] - wPx * 0.46, scrY[i] + off - fs * 0.58, scrX[i] + wPx * 0.46, scrY[i] + off + fs * 0.58]; if (!collides(b[0], b[1], b[2], b[3])) break; }
-          placed.push(b); lb.ta = 1; lb.fs = fs; lb.hPx = hPx; lb.off = off;
-        }
         // 2) folder names: stay visible at every distance, fade a little when a folder fills the screen.
         const showF = labelMode === 'auto' || labelMode === 'all' || labelMode === 'folders';
         const showN = labelMode === 'auto' || labelMode === 'all';
@@ -761,6 +830,36 @@
             labelBox[c] = [cx - wPx / 2, cy - hPx / 2, cx + wPx / 2, cy + hPx / 2];
           }
         }
+        // Spot (area jump, tour): every name of the group is shown. A name sits right under its ball; when a neighbour is in the way it takes the
+        // nearest free place around the ball (above, beside, a bit further) and a thin line ties it to its ball.
+        if (spot && !far()) {
+          const padTop = pd.top, padBot = H - pd.bottom + 40;
+          const order2 = [...spot].filter((i) => !(nodeLabels[i].ta > 0) && op[i] > 0.3 && zvA[i] > 0.05).sort((x, y) => bs[y] - bs[x] || scrY[x] - scrY[y]);
+          for (const i of order2) {
+            const lb = nodeLabels[i];
+            const fs = clamp(fsFor(i), 11, 14), hPx = fs * 1.4 * lb.nl, wPx = hPx * lb.aspect, r = rPx[i];
+            const hw = wPx * 0.46, hh = hPx * 0.41, cx0 = scrX[i], cy0 = scrY[i];
+            let chosen = null;
+            for (let s = 0; s < 4 && !chosen; s++) {
+              const ex = s * hh * 1.7, dyb = r + hh + 1 + ex, dxr = r + hw + 3 + ex * 1.2, dxs = hw * 0.8 + r * 0.3 + ex * 0.6;
+              const slots = [[0, dyb], [0, -dyb], [dxs, dyb], [-dxs, dyb], [dxs, -dyb], [-dxs, -dyb], [dxr, 0], [-dxr, 0]];
+              for (const [dx, dy] of slots) {
+                const b = [cx0 + dx - hw, cy0 + dy - hh, cx0 + dx + hw, cy0 + dy + hh];
+                if (b[0] < 3 || b[2] > W - 3 || b[1] < padTop || b[3] > padBot) continue;
+                if (collides(b[0], b[1], b[2], b[3])) continue;
+                let hit = false;
+                for (let j = 0; j < N; j++) { if (j === i || op[j] < 0.3 || rPx[j] < 2.5) continue; const rr = rPx[j] * 0.92; if (scrX[j] + rr > b[0] && scrX[j] - rr < b[2] && scrY[j] + rr > b[1] && scrY[j] - rr < b[3]) { hit = true; break; } }
+                if (hit) continue;
+                chosen = { dx, dy, b }; break;
+              }
+            }
+            if (!chosen) continue;   // no free place at all: this name stays hidden rather than overlapping another
+            const { dx, dy, b } = chosen;
+            placed.push(b); lb.ta = 1; lb.fs = fs; lb.hPx = hPx; lb.off = dy; lb.dx = dx;
+            const nx = clamp(0, b[0] - cx0, b[2] - cx0), ny = clamp(0, b[1] - cy0, b[3] - cy0);
+            lb.lead = Math.hypot(nx, ny) > r + 5 ? [nx, ny] : null;
+          }
+        }
         // 3) note names: most linked first, then by closeness to the middle of the screen; collision culling in screen space.
         if (showN && !far()) {
           cand.length = 0;
@@ -790,7 +889,24 @@
           const ppu = ppuAt(zvA[i]);
           lb.sp.visible = true; lb.sp.material.opacity = lb.a;
           lb.sp.scale.set((lb.hPx * lb.aspect) / ppu, lb.hPx / ppu, 1);
-          lb.sp.position.copy(pos[i]).addScaledVector(upV, -lb.off / ppu);
+          lb.sp.position.copy(pos[i]).addScaledVector(upV, -lb.off / ppu).addScaledVector(rightV, (lb.dx || 0) / ppu);
+        }
+        // Thin lines from a name that had to move to its ball.
+        {
+          let n = 0;
+          for (let i = 0; i < N; i++) {
+            const lb = nodeLabels[i];
+            if (!lb.lead || !lb.sp || !lb.sp.visible || lb.a < 0.05 || zvA[i] <= 0.05) continue;
+            const ppu = ppuAt(zvA[i]), a = pos[i], v = lb.a * 0.55;
+            leadPos[n * 6] = a.x; leadPos[n * 6 + 1] = a.y; leadPos[n * 6 + 2] = a.z;
+            leadPos[n * 6 + 3] = a.x + rightV.x * lb.lead[0] / ppu - upV.x * lb.lead[1] / ppu;
+            leadPos[n * 6 + 4] = a.y + rightV.y * lb.lead[0] / ppu - upV.y * lb.lead[1] / ppu;
+            leadPos[n * 6 + 5] = a.z + rightV.z * lb.lead[0] / ppu - upV.z * lb.lead[1] / ppu;
+            const cr = lerp(col.bg.r, col.text.r, v), cg = lerp(col.bg.g, col.text.g, v), cb = lerp(col.bg.b, col.text.b, v);
+            leadCol[n * 6] = leadCol[n * 6 + 3] = cr; leadCol[n * 6 + 1] = leadCol[n * 6 + 4] = cg; leadCol[n * 6 + 2] = leadCol[n * 6 + 5] = cb;
+            n++;
+          }
+          leadGeo.setDrawRange(0, n * 2); leadGeo.attributes.position.needsUpdate = true; leadGeo.attributes.color.needsUpdate = true; leadLines.visible = n > 0;
         }
         for (let c = 0; c < C; c++) {
           const lb = folderLabels[c];
@@ -950,7 +1066,7 @@
         if (fly || goal || vel.yaw || vel.px) more = true;
         emit(false, more);
         renderer.render(scene, camera);
-        lastRender = now; renderDirty = false;
+        lastRender = now; renderDirty = more;   // keep rendering while names, links or highlights are still fading, not only while the camera moves
         // Slow frames (software GL, weak phones): lower the pixel ratio a step.
         if (more && rawDt > 0.001 && rawDt < 0.5) {
           frameEma = frameEma * 0.9 + rawDt * 0.1;
@@ -988,7 +1104,7 @@
         if (pts.size > 2) return;
         const touch = e.pointerType !== 'mouse';
         if (!touch && (e.button === 2 || e.button === 1 || e.shiftKey)) { drag = { kind: 'pan', x: e.clientX, y: e.clientY, moved: 0, t: performance.now() }; el.style.cursor = 'move'; return; }
-        let i = pickNode(e.clientX, e.clientY, touch ? 28 : 24);
+        let i = aimAt(e.clientX, e.clientY, touch);
         if (i >= 0 && pickNode(e.clientX, e.clientY, 10) < 0 && labelHit(e.clientX, e.clientY)) i = -1;   // a folder name wins over a note that is only near
         drag = { kind: i >= 0 ? (touch ? 'pending' : 'node') : 'orbit', node: i, touch, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: 0, t: performance.now() };
         if (i >= 0 && !touch) grabNode(i);
@@ -1001,6 +1117,12 @@
           }, 380);
         }
       });
+      // What a pointer aims at. A ball too small to aim at (under 6 px, 9 for a finger) does not count: the click then zooms into the folder under it.
+      const aimAt = (px, py, touch) => {
+        const b = pickNode(px, py, touch ? 28 : 12, true);
+        if (b >= 0) return rPx[b] < (touch ? 9 : 6) && !(nodeLabels[b].a > 0.5) && pickFolder(px, py) >= 0 ? -1 : b;
+        return pickNode(px, py, 0, false, true);   // a note's name
+      };
       const labelHit = (px, py) => { const r = el.getBoundingClientRect(); const x = px - r.left, y = py - r.top; return labelBox.some((b, c) => b && folderLabels[c].a > 0.2 && x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3]); };
       el.addEventListener('pointermove', (e) => {
         pointFrom(e);
@@ -1014,7 +1136,7 @@
           pinch.d = m.d; pinch.x = m.x; pinch.y = m.y; pinch.t = now;
           place(); kick(); return;
         }
-        if (!drag) { if (e.pointerType === 'mouse') { const i = pickNode(e.clientX, e.clientY, 22); setHover(i, i < 0 && pickFolder(e.clientX, e.clientY) >= 0); } return; }
+        if (!drag) { if (e.pointerType === 'mouse') { const i = aimAt(e.clientX, e.clientY, false); setHover(i, i < 0 && pickFolder(e.clientX, e.clientY) >= 0); } return; }
         const dx = e.clientX - drag.x, dy = e.clientY - drag.y, now = performance.now(), dtm = Math.max(1, now - drag.t);
         drag.moved = Math.max(drag.moved, Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy));
         drag.x = e.clientX; drag.y = e.clientY; drag.t = now;
@@ -1061,7 +1183,7 @@
             vel.yaw = vel.pitch = 0;
             pointFrom(e);
             const fc = pickFolder(e.clientX, e.clientY), now = performance.now(), [nx, ny] = ndc(e.clientX, e.clientY);
-            if (fc >= 0) { lastTap = null; api.focusFolder(clusters[fc] || ''); }
+            if (fc >= 0 && focusClusterIdx(fc)) { lastTap = null; }
             else if (lastTap && now - lastTap.t < 330 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 32) { lastTap = null; if (cam.dist < DMIN * 4) fitView(true); else zoomAt(2.6, nx, ny); }
             else { lastTap = { t: now, x: e.clientX, y: e.clientY }; if (selected >= 0) select(-1); }
           } else if (!fresh) { vel.yaw = vel.pitch = 0; }
@@ -1176,8 +1298,8 @@
           stopTour(); const ids = clusterIds(dir); if (!ids.length) return false;
           ids.forEach((i) => unhide(i)); touched = true; S.view = null;
           spot = ids;
-          const yaw = areaAngle[clArea[cl[ids[0]]]] || 0, pitch = 1.1;
-          const p = poseFor(ids, yaw, pitch, { minR: 22 });
+          const pitch = 1.1, yaw = bestYaw(ids, pitch, areaAngle[clArea[cl[ids[0]]]] || 0, { minR: 22 });
+          const p = capDist(ids, poseFor(ids, yaw, pitch, { minR: 22 }));
           flyTo({ yaw, pitch, dist: p.dist, target: p.target }); poke(); emit(true); return true;
         },
         setAreaFilter(keys) { setAreaFilter(keys); },
@@ -1186,6 +1308,20 @@
         setLabelMode(m) { if (!['auto', 'all', 'folders', 'none'].includes(m)) return; S.labelMode = labelMode = m; kick(); emit(true); },
         setLinksVisible(v) { S.linksVisible = !!v; linkColDirty = true; kick(); emit(true); },
         getState,
+        // Where things are on screen right now (client pixels): used by tests and tools.
+        screenInfo() {
+          const r = el.getBoundingClientRect(), out = [];
+          for (let i = 0; i < N; i++) {
+            if (op[i] < 0.3 || zvA[i] <= 0.05) continue;
+            const lb = nodeLabels[i], show = lb.sp && lb.sp.visible && lb.a > 0.5;
+            out.push({ id: nodes[i].p, x: r.left + scrX[i], y: r.top + scrY[i], r: rPx[i], label: show ? { x: r.left + scrX[i] + (lb.dx || 0), y: r.top + scrY[i] + lb.off, w: lb.hPx * lb.aspect, h: lb.hPx } : null });
+          }
+          const folders = [];
+          for (let c = 0; c < C; c++) { const b = labelBox[c]; if (b && folderLabels[c].a > 0.2) folders.push({ ci: c, x: r.left + (b[0] + b[2]) / 2, y: r.top + (b[1] + b[3]) / 2, name: folderLabels[c].text }); }
+          const halosOut = [];
+          for (let c = 0; c < C; c++) { const hb = haloBox[c]; if (hb && cv[c] > 0.5) halosOut.push({ ci: c, name: folderLabels[c].text, x: r.left + hb[0], y: r.top + hb[1], r: hb[2] }); }
+          return { w: W, h: H, dist: cam.dist, notes: out, folders, halos: halosOut };
+        },
         randomNote() {
           const ids = []; for (let i = 0; i < N; i++) if (filterVis[cl[i]] && i !== selected) ids.push(i);
           if (!ids.length) return null;
@@ -1232,7 +1368,7 @@
           document.removeEventListener('keydown', onKey);
           for (const lb of nodeLabels) dropSprite(lb);
           for (const lb of folderLabels) dropSprite(lb);
-          quad.dispose(); ballMat.dispose(); lineGeo.dispose(); lineMat.dispose(); hiGeo.dispose(); hiMat.dispose();
+          leadGeo.dispose(); leadMat.dispose(); quad.dispose(); ballMat.dispose(); lineGeo.dispose(); lineMat.dispose(); hiGeo.dispose(); hiMat.dispose();
           haloMats.forEach((m) => m.dispose()); haloTex.dispose(); ringTex.dispose();
           if (curRing) curRing.material.dispose();
           selRing.material.dispose();
@@ -1268,7 +1404,7 @@
     }
 
     const later = (name, dflt) => (...a) => { if (state.api) return state.api[name](...a); queue.push([name, a]); return dflt; };
-    return {
+    const pub = {
       zoom: later('zoom'), zoomIn: later('zoomIn'), zoomOut: later('zoomOut'), reset: later('reset'), fit: later('fit'), goHome: later('goHome'),
       zoomTo: later('zoomTo'), getZoomPercent() { return state.api ? state.api.getZoomPercent() : S.zoomPercent; },
       getZoom() { return state.api ? state.api.getZoom() : 1; },
@@ -1284,7 +1420,10 @@
       exportPng() { return state.api ? state.api.exportPng() : Promise.resolve(false); },
       refreshColors() { if (state.api) state.api.refreshColors(); },
       destroy() { state.destroyed = true; if (state.api) state.api.destroy(); else wrap.remove(); },
+      screenInfo() { return state.api ? state.api.screenInfo() : null; },
     };
+    host.graphApi = pub;   // lets tools and tests reach the running graph
+    return pub;
   }
   window.Graph3D = { mount };
 })();

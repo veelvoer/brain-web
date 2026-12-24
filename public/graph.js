@@ -60,6 +60,7 @@
     const areaOf = (p) => (GC.area ? GC.area(p).key : (p.includes('/') ? p.split('/')[0] : ''));
     const folderColor = (d) => (GC.folderColor ? GC.folderColor(d) : '#7aa2f7');
     for (const n of N) { n.ci = dirIdx.get(topOf(n.id)); n.c = folderColor(topOf(n.id)); n.area = areaOf(n.id); }
+    for (const e of L) e.x = e.s.area !== e.t.area;   // links between areas are drawn much fainter (set here because the area is only known now)
     if (GC.legend) { try { GC.legend(host, N.map((n) => n.id)); } catch { /* legend is optional */ } }
     const tidy = (x) => x.replace(/^\d+_/, '').replace(/^_+/, '').replace(/_/g, ' ').trim();
     const lastName = (dir) => tidy(dir.split('/').pop());
@@ -78,7 +79,7 @@
     const clampK = (k) => clamp(k, KMIN, KMAX);
     let W = 0, H = 0, dpr = 1, hover = null, cur = current, sel = null, kb = null, raf = 0, dirty = true, laidOut = false, touched = false, fitK = 1, lastTs = 0;
     let labelMode = 'auto', linksVisible = true, linkA = 1, highlightMode = 'neighbors', hlNode = null, hlSet = null, hlAmt = 0;
-    let filter = null, search = '', needMore = false, lastSig = '', destroyed = false;
+    let spot = null, filter = null, search = '', needMore = false, lastSig = '', destroyed = false;
     let entStart = 0, pulseUntil = 0, mmA = 0, mmRect = null;
     const view = { x: 0, y: 0, k: 1 };
     let goal = null;       // exponential ease: { k, x, y, anchor } (wheel zoom, keys)
@@ -193,8 +194,8 @@
     function fitTarget() {
       const p = pads();
       const w = Math.max(60, bbox.x1 - bbox.x0) + 260, h = Math.max(60, bbox.y1 - bbox.y0) + 120;
-      const k = clamp(Math.min(W / w, (H - p.bottom - p.top) / h), KMIN, 2);
-      return { k, x: -((bbox.x0 + bbox.x1) / 2) * k, y: -((bbox.y0 + bbox.y1) / 2) * k + (p.top - p.bottom) / 2 };
+      const k = clamp(Math.min((W - (p.left || 0)) / w, (H - p.bottom - p.top) / h), KMIN, 2);
+      return { k, x: -((bbox.x0 + bbox.x1) / 2) * k + (p.left || 0) / 2, y: -((bbox.y0 + bbox.y1) / 2) * k + (p.top - p.bottom) / 2 };
     }
     // Fly the camera to a view {k, x, y}: eased in and out. Pans at a constant on-screen speed while zooming, like a map app.
     function flyTo(t, dur) {
@@ -208,6 +209,7 @@
     }
     function fit(animate = true) {
       if (!N.length) return;
+      spot = null;
       const t = fitTarget();
       fitK = t.k;
       if (animate) { flyTo(t); touched = false; } else { tween = null; goal = null; inertia = null; view.k = t.k; view.x = t.x; view.y = t.y; dirty = true; kick(); }
@@ -229,29 +231,43 @@
     function viewForRect(x0, y0, x1, y1, padX, padY, maxK, minK, extraB = 0) {
       const p = pads(); p.bottom += extraB;
       const w = Math.max(60, x1 - x0), h = Math.max(60, y1 - y0);
-      let k = Math.min(maxK, (W - 2 * padX) / w, (H - p.top - p.bottom - 2 * padY) / h);
+      let k = Math.min(maxK, (W - (p.left || 0) - 2 * padX) / w, (H - p.top - p.bottom - 2 * padY) / h);
       k = clampK(Math.max(k, minK || KMIN));
-      return { k, x: -((x0 + x1) / 2) * k, y: -((y0 + y1) / 2) * k + (p.top - p.bottom) / 2 };
+      return { k, x: -((x0 + x1) / 2) * k + (p.left || 0) / 2, y: -((y0 + y1) / 2) * k + (p.top - p.bottom) / 2 };
     }
     function rectOf(list) {
       let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
       for (const n of list) { x0 = Math.min(x0, n.hx); x1 = Math.max(x1, n.hx); y0 = Math.min(y0, n.hy); y1 = Math.max(y1, n.hy); }
       return { x0, y0, x1, y1 };
     }
+    // The view for a group of notes: all of them if their names can fit, otherwise zoomed in on the middle (the most linked notes sit there)
+    // far enough that the names under the balls have room.
+    function groupView(ms) {
+      const r = rectOf(ms);
+      let minK = fitK * 1.6;
+      if (ms.length > 2) {
+        const nn = ms.map((a) => { let b = 1e9; for (const m of ms) if (m !== a) b = Math.min(b, Math.hypot(a.hx - m.hx, a.hy - m.hy)); return b; }).sort((a, b) => a - b);
+        const med = nn[Math.floor(nn.length / 2)] || 100;
+        minK = Math.max(minK, Math.min(KMAX, (touchDevice || W < 700 ? 64 : 56) / med));
+      }
+      return viewForRect(r.x0, r.y0, r.x1, r.y1, 70, 80, 6, minK);
+    }
     function focusCluster(ci) {
       const c = CL[ci];
       if (!c || !c.ms.length) return;
-      const r = rectOf(c.ms);
-      flyTo(viewForRect(r.x0, r.y0, r.x1, r.y1, 70, 80, 4, fitK * 1.6));
+      spot = new Set(c.ms);
+      flyTo(groupView(c.ms));
     }
+
     function focusNodeObj(n, select = true) {
       if (!n) return;
+      spot = null;
       const list = [n, ...n.nb.filter((m) => m.visT > 0)];
       const r = rectOf(list);
       const iso = list.length === 1;
       const eb = Math.min(150, H * 0.2);   // the note card at the bottom must not hide the note
       const v = viewForRect(r.x0, r.y0, r.x1, r.y1, 90, 80, iso ? 2.4 : 3.2, Math.min(fitK * 1.5, 2.2), eb);
-      if (iso) { v.x = -n.hx * v.k; v.y = -n.hy * v.k + (pads().top - pads().bottom - eb) / 2; }
+      if (iso) { v.x = -n.hx * v.k + (pads().left || 0) / 2; v.y = -n.hy * v.k + (pads().top - pads().bottom - eb) / 2; }
       flyTo(v);
       if (select) { sel = n; setHl(); pulse(); }
     }
@@ -292,15 +308,22 @@
       const key = fs + (wide ? 'w|' : '|') + text;
       let out = wrapCache.get(key);
       if (out) return out;
-      const maxW = fs * (wide ? 13 : 8.5), m = (t) => uw(t, 500) * fs;
+      // Whole name, on up to three lines (never cut off with dots); a single word longer than a line is broken.
+      const maxW = fs * (wide ? 15 : 9.5), m = (t) => uw(t, 500) * fs;
       if (m(text) <= maxW) out = [text];
       else {
-        const words = text.split(' '); let l1 = '';
-        while (words.length > 1 && m((l1 ? l1 + ' ' : '') + words[0]) <= maxW) l1 += (l1 ? ' ' : '') + words.shift();
-        let l2 = words.join(' ');
-        if (!l1) { l1 = l2.slice(0, 14); l2 = l2.slice(14); }
-        while (m(l2) > maxW && l2.length > 2) l2 = l2.slice(0, -2) + '…';
-        out = [l1, l2];
+        const words = text.split(' ').flatMap((w) => {
+          const parts = [];
+          while (m(w) > maxW * 1.45 && w.length > 4) { let k = w.length - 1; while (k > 3 && m(w.slice(0, k)) > maxW * 1.45) k--; parts.push(w.slice(0, k)); w = w.slice(k); }
+          parts.push(w); return parts;
+        });
+        out = []; let line = '';
+        for (const w of words) {
+          const tryL = line ? line + ' ' + w : w;
+          if (!line || m(tryL) <= maxW) line = tryL; else { out.push(line); line = w; }
+        }
+        if (line) out.push(line);
+        // Balance: when it is three lines but two would fit if the box were a bit wider, the lines stay as they are (rare).
       }
       if (wrapCache.size > 3000) wrapCache.clear();
       wrapCache.set(key, out);
@@ -429,6 +452,7 @@
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, W, H);
       const k = view.k, z = k / fitK;
+      if (spot && !tween && z < 1.15) spot = null;
       const ox = W / 2 + view.x, oy = H / 2 + view.y;
       const bubA = 1 - 0.8 * sstep(2.0, 4.2, z), farT = 1 - sstep(1.3, 2.6, z), ballA = 0.78 + 0.22 * sstep(0.9, 2.0, z);
       const rs = rScale();
@@ -456,7 +480,7 @@
       // Links: subtle far away, stronger near; the pointed note's links glow.
       if (linkA > 0.01) {
         const base = (0.17 + 0.22 * sstep(0.8, 3.5, z)) * linkA * (1 - 0.55 * hlAmt);
-        const xw = 0.3 + 0.7 * sstep(1.4, 3.5, z);   // links between folders stay faint when far out
+        const xw = 0.1 + 0.9 * sstep(2.5, 5, z);   // links between folders stay faint when far out
         ctx.strokeStyle = C.muted; ctx.lineWidth = z < 1.4 ? 0.8 : 1;
         const buckets = [[], [], [], [], [], [], []], xb = [[], [], [], [], [], [], []];
         for (const e of L) {
@@ -520,7 +544,7 @@
       for (const n of N) {
         let want = false, pri = 0;
         if (n.on) {
-          pri = n === hover ? 5 : (n === kb || n === sel) ? 4 : n.id === cur ? 3 : hlSet && hlSet.has(n) ? 2 : searching && n.match ? 1 : 0;
+          pri = n === hover ? 5 : (n === kb || n === sel) ? 4 : n.id === cur ? 3 : hlSet && hlSet.has(n) ? 2 : (searching && n.match) || (spot && spot.has(n)) ? 1 : 0;
           if (labelMode === 'none') want = pri >= 4;
           else if (labelMode === 'folders') want = pri >= 2;
           else if (labelMode === 'all') want = z > 0.55 || pri >= 1;
@@ -534,7 +558,8 @@
       const cfsNear = clamp(10 + 7 * Math.sqrt(k), 11, 20);
       // folder name placement first, so note names make room for them
       const folderDraw = [];
-      const taken = [];
+      const resv = GC.reserved ? GC.reserved(host) : [];   // names keep out from under the legend and the toolbar
+      const taken = resv.slice();
       for (const ci of clusterOrder) {
         const c = CL[ci];
         if (!c.on || c.lm < 0.02 || c.al < 0.05) continue;
@@ -554,6 +579,7 @@
         let pl = place(), blocked = false;
         if (farT < 0.5) {
           for (let row = 0; row < 3 && taken.some((t) => overlap(pl.box, t)); row++) { pl.py -= size + 4; pl.box.y0 -= size + 4; pl.box.y1 -= size + 4; }
+          blocked = resv.some((t) => overlap(pl.box, t));
         } else {
           // Far out: shrink a name that collides with another one, hide it if that is not enough.
           for (let tries = 0; tries < 3 && size > 9 && taken.some((t) => overlap(pl.box, t)); tries++) { size = Math.max(9, size * 0.86); pl = place(); }
@@ -588,6 +614,7 @@
           const a = n.la * clamp((n.al - 0.2) / 0.8, 0, 1) * (pri >= 2 ? 1 : 0.92);
           if (a < 0.01) continue;
           ctx.globalAlpha = a;
+          n.lb = { fs, h: lines.length * (fs + 2), w: Math.max(...lines.map((t) => uw(t, 500) * fs)) };
           stamp(sprite(lines, fsq, pri >= 4 ? 700 : 500, C.text, 3.5), n.sx, n.sy + n.sr + fs + 2 + (1 - n.la) * 2, fsc);
         }
       }
@@ -687,29 +714,45 @@
       return best;
     };
     const pickLabel = (x, y) => labelBoxes.find((b) => x >= b.x0 && x <= b.x1 && y >= b.y0 - 4 && y <= b.y1 + 4) || null;
+    // Any point inside a folder bubble counts as that folder (the smallest bubble that contains it wins), unless the bubble already fills the screen.
     const pickBubble = (x, y) => {
-      const z = view.k / fitK;
-      if (z > 1.8) return null;
       let best = null, bd = 1e9;
+      const lim = Math.min(W, H) * 0.46;
       for (const c of CL) {
-        if (!c.ms.length || c.al < 0.5) continue;
+        if (!c.ms.length || c.al < 0.3 || c.cm < 0.5) continue;
+        const R = c.R * view.k;
+        if (R > lim) continue;
         const d = Math.hypot(W / 2 + view.x + c.cx * view.k - x, H / 2 + view.y + c.cy * view.k - y);
-        if (d < c.R * view.k && d < bd) { best = c; bd = d; }
+        if (d < R + 6 && R < bd) { best = c; bd = R; }
       }
       return best;
     };
+    // The view a tap on a bubble flies to, or null when that would not zoom in.
+    const bubbleView = (c) => {
+      const v = groupView(c.ms);
+      return v.k > view.k * 1.12 ? v : null;
+    };
     const local = (e) => { const r = canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+    let hitVia = '';
     function nodeAt(p, touch) {
+      hitVia = 'ball';
       let n = pick(p.x, p.y, touch);
       if (n && pickLabel(p.x, p.y)) { const q = toScreen(n); if (Math.hypot(q.x - p.x, q.y - p.y) > baseR(n) + 3) n = null; }   // a folder name wins over a note that is only near
       if (!n && !pickLabel(p.x, p.y)) {   // a tap on a note's name opens that note
+        hitVia = 'name';
         let best = 1e9;
-        for (const m of N) {
-          if (m.visT === 0 || m.vis < 0.4) continue;
-          const q = toScreen(m), dy = p.y - (q.y + baseR(m)), dx = Math.abs(p.x - q.x), half = Math.min(80, m.id.split('/').pop().length * 3.6);
-          if (dy > -2 && dy < 26 && dx < half && dx + dy < best) { best = dx + dy; n = m; }
+        for (const m of N) {   // only names that are really drawn count
+          if (m.visT === 0 || m.vis < 0.4 || !m.on || m.la < 0.5 || !m.lb) continue;
+          const dx = Math.abs(p.x - m.sx), dy = p.y - (m.sy + m.sr);
+          if (dy > -3 && dy < m.lb.h + 8 && dx < m.lb.w / 2 + 6 && dx + dy < best) { best = dx + dy; n = m; }
         }
       }
+      return n;
+    }
+    // What a pointer at p aims at. A dot too small to aim at (under 6 px, 9 for a finger) does not count: the click then zooms into its folder bubble instead.
+    function aimAt(p, touch) {
+      const n = nodeAt(p, touch);
+      if (n && hitVia === 'ball' && n.la < 0.5 && baseR(n) < (touch ? 9 : 6)) { const b = pickBubble(p.x, p.y); if (b && bubbleView(b)) return null; }
       return n;
     }
     function setHover(n) { if (n !== hover) { hover = n; setHl(); } }
@@ -738,7 +781,7 @@
       }
       if (pointers.size > 2) return;
       const touch = e.pointerType !== 'mouse';
-      const n = nodeAt(p, touch);
+      const n = aimAt(p, touch);
       drag = { node: n, touch, grab: !!n && !touch, pan: !n || touch, ox: p.x, oy: p.y, vx: view.x, vy: view.y, gx: 0, gy: 0 };
       if (n) { drag.gx = n.x; drag.gy = n.y; }
       if (n && touch) {
@@ -777,11 +820,11 @@
         }
         dirty = true; kick();
       } else if (e.pointerType === 'mouse') {
-        const n = nodeAt(p, false);
+        const n = aimAt(p, false);
         const lab = pickLabel(p.x, p.y);
         const onLabel = !n && !!lab;
         setHover(n);
-        canvas.classList.toggle('pointing', !!n || onLabel || inMinimap(p) || (!n && !!pickBubble(p.x, p.y)));
+        canvas.classList.toggle('pointing', !!n || onLabel || inMinimap(p) || (!n && !onLabel && (() => { const b = pickBubble(p.x, p.y); return !!b && !!bubbleView(b); })()));
       }
     });
     function flick(tEnd) {
@@ -818,16 +861,16 @@
         d.node.fixed = false;
         if (isTap) openNode(d.node);   // not moved = open, however long the press or slow the device; moved = drag
         else { d.node.back = true; kick(); }
-        if (d.touch) setHover(null); else setHover(nodeAt(p, false));
+        if (d.touch) setHover(null); else setHover(aimAt(p, false));
       } else if (isTap) {
-        const lb = pickLabel(p.x, p.y), bub = !lb && pickBubble(p.x, p.y);
+        const lb = pickLabel(p.x, p.y), bub = !lb && pickBubble(p.x, p.y), bv = bub && bubbleView(bub);
         const now = performance.now();
         if (lb) { focusCluster(lb.ci); lastTap = null; }
+        else if (bv) { spot = new Set(bub.ms); flyTo(bv); lastTap = null; if (sel || kb) { sel = null; kb = null; setHl(); } }
         else if (lastTap && now - lastTap.t < 330 && Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < 32) { zoomAt(2.6, p.x, p.y); lastTap = null; }
         else {
           lastTap = { t: now, x: p.x, y: p.y };
           if (sel || kb) { sel = null; kb = null; setHl(); }   // a tap on empty background deselects
-          if (bub && !touchDevice) { /* desktop: a single click on a bubble does nothing, double click zooms */ }
         }
       } else if (d.pan && d.moving && e.type === 'pointerup') flick(e.timeStamp);
     };
@@ -933,7 +976,7 @@
     pulse();
     kick();
 
-    return {
+    const pub = {
       zoom(f) { api.zoom(f); },
       zoomIn() { api.zoom(1.5); },
       zoomOut() { api.zoom(1 / 1.5); },
@@ -954,8 +997,12 @@
         if (!list.length) list = CL.filter((c) => c.dir.startsWith(key + '/') || c.area === key);
         if (!list.length) return false;
         if (list.length === 1) { focusCluster(list[0].ci); return true; }
-        const r = rectOf(list.flatMap((c) => c.ms));
-        flyTo(viewForRect(r.x0, r.y0, r.x1, r.y1, 70, 80, 3, fitK));
+        // An area whose folders lie far apart (other areas sit in between): jump to the biggest folder and the ones right next to it.
+        const sorted = list.slice().sort((x, y) => y.ms.length - x.ms.length), core = [sorted[0]];
+        for (let grew = true; grew;) { grew = false; for (const c of sorted) if (!core.includes(c) && core.some((k) => Math.hypot(k.cx - c.cx, k.cy - c.cy) < (k.R + c.R) * 1.3 + 40)) { core.push(c); grew = true; } }
+        const all = core.flatMap((c) => c.ms);
+        spot = new Set(all);
+        flyTo(groupView(all));
         return true;
       },
       setAreaFilter(arr) { filter = Array.isArray(arr) ? new Set(arr) : null; applyFilter(); },
@@ -964,6 +1011,13 @@
       setLinksVisible(v) { linksVisible = !!v; dirty = true; kick(); },
       setHighlightMode(m) { highlightMode = m === 'off' || m === 'none' ? 'off' : 'neighbors'; setHl(); },
       getState,
+      // Where things are on screen right now (client pixels): used by tests and tools.
+      screenInfo() {
+        const r = canvas.getBoundingClientRect();
+        return { w: W, h: H, k: view.k, z: view.k / fitK, notes: N.filter((n) => n.on && n.al > 0.3).map((n) => ({ id: n.id, x: r.left + n.sx, y: r.top + n.sy, r: n.sr, label: n.la > 0.5 && n.lb ? { x: r.left + n.sx, y: r.top + n.sy + n.sr + 2 + n.lb.h / 2, h: n.lb.h, w: n.lb.w } : null })),
+          bubbles: CL.filter((c) => c.on && c.ms.length).map((c) => ({ ci: c.ci, name: c.name, x: r.left + W / 2 + view.x + c.cx * view.k, y: r.top + H / 2 + view.y + c.cy * view.k, r: c.R * view.k })),
+          folders: labelBoxes.map((b) => ({ ci: b.ci, x: r.left + (b.x0 + b.x1) / 2, y: r.top + (b.y0 + b.y1) / 2 })) };
+      },
       goHome() { const n = cur && idx.get(cur); if (n && n.visT > 0) focusNodeObj(n, true); else api.fit(); },
       randomNote() {
         const list = visibleNodes();
@@ -982,6 +1036,8 @@
         canvas.remove(); probe.remove();
       },
     };
+    host.graphApi = pub;   // lets tools and tests reach the running graph
+    return pub;
   }
   window.Graph = { mount };
 })();

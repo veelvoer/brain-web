@@ -202,3 +202,8 @@
   .graph-legend .graph-legend-item .nm { display: inline; }
   .graph-legend .graph-legend-item i { width: 10px; height: 10px; }
 }
+
+/* Row of areas that scrolls sideways on a phone: the edge that hides more fades out. */
+.graph-legend.fade-r { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+.graph-legend.fade-l { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent); }
+.graph-legend.fade-l.fade-r { -webkit-mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
