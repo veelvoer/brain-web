@@ -990,11 +990,11 @@
         if (!touch && (e.button === 2 || e.button === 1 || e.shiftKey)) { drag = { kind: 'pan', x: e.clientX, y: e.clientY, moved: 0, t: performance.now() }; el.style.cursor = 'move'; return; }
         let i = pickNode(e.clientX, e.clientY, touch ? 28 : 24);
         if (i >= 0 && pickNode(e.clientX, e.clientY, 10) < 0 && labelHit(e.clientX, e.clientY)) i = -1;   // a folder name wins over a note that is only near
-        drag = { kind: i >= 0 ? (touch ? 'pending' : 'node') : 'orbit', node: i, touch, x: e.clientX, y: e.clientY, moved: 0, t: performance.now() };
+        drag = { kind: i >= 0 ? (touch ? 'pending' : 'node') : 'orbit', node: i, touch, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: 0, t: performance.now() };
         if (i >= 0 && !touch) grabNode(i);
         if (i >= 0 && touch) {
           holdTimer = setTimeout(() => {
-            if (drag && drag.kind === 'pending' && drag.moved < 8 && pts.size === 1) {
+            if (drag && drag.kind === 'pending' && drag.moved < 12 && pts.size === 1) {
               drag.kind = 'node'; drag.held = true; grabNode(drag.node);
               if (navigator.vibrate) try { navigator.vibrate(12); } catch { /* not supported */ }
             }
@@ -1016,10 +1016,10 @@
         }
         if (!drag) { if (e.pointerType === 'mouse') { const i = pickNode(e.clientX, e.clientY, 22); setHover(i, i < 0 && pickFolder(e.clientX, e.clientY) >= 0); } return; }
         const dx = e.clientX - drag.x, dy = e.clientY - drag.y, now = performance.now(), dtm = Math.max(1, now - drag.t);
-        drag.moved += Math.abs(dx) + Math.abs(dy);
+        drag.moved = Math.max(drag.moved, Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy));
         drag.x = e.clientX; drag.y = e.clientY; drag.t = now;
-        if (drag.kind === 'pending' && drag.moved > 8) { clearTimeout(holdTimer); drag.kind = 'orbit'; drag.node = -1; drag.slid = true; }
-        if (drag.kind === 'node') {
+        if (drag.kind === 'pending' && drag.moved > 12) { clearTimeout(holdTimer); drag.kind = 'orbit'; drag.node = -1; drag.slid = true; }
+        if (drag.kind === 'node' && drag.moved > 5) {
           const r = el.getBoundingClientRect();
           mouse.x = ((e.clientX - r.left) / r.width) * 2 - 1; mouse.y = -((e.clientY - r.top) / r.height) * 2 + 1;
           ray.setFromCamera(mouse, camera);
@@ -1048,12 +1048,12 @@
         if (!had) return;
         const d = drag; drag = null;
         if (!d) return;
-        const tap = e.type === 'pointerup' && d.moved < 10;
+        const tap = e.type === 'pointerup' && d.moved < (d.touch ? 14 : 8);
         const fresh = performance.now() - d.t < 70;
         if (d.kind === 'node') {
           const i = d.node;
           // A tap opens the note; a real drag (or a long press) sends the note back to its place.
-          if (tap && !d.held) { dragIdx = -1; pinned[i] = false; homing[i] = false; select(i); retarget(); if (onOpen) onOpen(nodes[i].p); } else dropNode();
+          if (tap) { dragIdx = -1; pinned[i] = false; homing[i] = false; select(i); retarget(); if (onOpen) onOpen(nodes[i].p); } else dropNode();
         } else if (d.kind === 'pending' && tap) {
           select(d.node); if (onOpen) onOpen(nodes[d.node].p);
         } else if (d.kind === 'orbit') {

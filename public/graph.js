@@ -702,6 +702,14 @@
     function nodeAt(p, touch) {
       let n = pick(p.x, p.y, touch);
       if (n && pickLabel(p.x, p.y)) { const q = toScreen(n); if (Math.hypot(q.x - p.x, q.y - p.y) > baseR(n) + 3) n = null; }   // a folder name wins over a note that is only near
+      if (!n && !pickLabel(p.x, p.y)) {   // a tap on a note's name opens that note
+        let best = 1e9;
+        for (const m of N) {
+          if (m.visT === 0 || m.vis < 0.4) continue;
+          const q = toScreen(m), dy = p.y - (q.y + baseR(m)), dx = Math.abs(p.x - q.x), half = Math.min(80, m.id.split('/').pop().length * 3.6);
+          if (dy > -2 && dy < 26 && dx < half && dx + dy < best) { best = dx + dy; n = m; }
+        }
+      }
       return n;
     }
     function setHover(n) { if (n !== hover) { hover = n; setHl(); } }
@@ -808,7 +816,7 @@
       const p = local(e), isTap = e.type === 'pointerup' && moved < TAP();
       if (d.node) {
         d.node.fixed = false;
-        if (isTap && !(d.touch && d.grab)) openNode(d.node);   // a mouse click always opens; on touch only a long press does not
+        if (isTap) openNode(d.node);   // not moved = open, however long the press or slow the device; moved = drag
         else { d.node.back = true; kick(); }
         if (d.touch) setHover(null); else setHover(nodeAt(p, false));
       } else if (isTap) {
