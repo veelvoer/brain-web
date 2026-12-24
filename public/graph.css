@@ -189,3 +189,16 @@
   .graph-legend:hover, .graph-legend:focus-within { opacity: 1; }
   .graph-legend-item { min-height: 26px; font-size: 12px; }
 }
+
+/* Legend = jump bar: one tap flies to that part of the brain. */
+.graph-legend .graph-legend-item { cursor: pointer; }
+.graph-legend-item.gx-all { font-weight: 700; }
+.graph-legend-item.here { background: var(--hover); font-weight: 700; }
+@media (min-width: 701px) { .graph-legend { opacity: .92; } .graph-legend-item { min-height: 30px; font-size: 13px; } }
+@media (max-width: 700px) {
+  .graph-legend { right: var(--s3); max-width: none; overflow-x: auto; scrollbar-width: none; border-radius: 16px; gap: 2px; padding: 3px; }
+  .graph-legend::-webkit-scrollbar { display: none; }
+  .graph-legend .graph-legend-item { flex: none; min-height: 40px; padding: 0 12px; gap: 6px; border-radius: 12px; }
+  .graph-legend .graph-legend-item .nm { display: inline; }
+  .graph-legend .graph-legend-item i { width: 10px; height: 10px; }
+}

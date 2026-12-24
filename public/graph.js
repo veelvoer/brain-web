@@ -942,7 +942,7 @@
       focusNode(path) { const n = idx.get(path); if (!n) return false; if (n.visT === 0) { filter = null; applyFilter(); } focusNodeObj(n, true); return true; },
       focusFolder(dir) {
         const key = dir == null ? '' : String(dir);
-        let list = CL.filter((c) => c.dir === key);
+        let list = key && !key.includes('/') ? CL.filter((c) => c.area === key) : CL.filter((c) => c.dir === key);
         if (!list.length) list = CL.filter((c) => c.dir.startsWith(key + '/') || c.area === key);
         if (!list.length) return false;
         if (list.length === 1) { focusCluster(list[0].ci); return true; }

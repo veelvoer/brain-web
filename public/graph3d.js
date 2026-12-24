@@ -159,7 +159,7 @@
       const bz = new Float32Array(N);      // small depth jitter inside a folder
       const lz = new Float32Array(N);      // depth layer of the note's area (spread out in the top / side / iso views)
       const bs = new Float32Array(N);      // ball radius in world units
-      for (let i = 0; i < N; i++) bs[i] = (1.1 + Math.min(3.2, Math.sqrt(deg[i]) * 0.8)) * SC;
+      for (let i = 0; i < N; i++) bs[i] = (1.8 + Math.min(3.2, Math.sqrt(deg[i]) * 0.8)) * SC;
       let spread = 1, spreadT = 1;
       const LAYER = 10;
 
@@ -168,40 +168,46 @@
       const members = clusters.map((c, ci) => nodes.map((n, i) => i).filter((i) => cl[i] === ci).sort((a, b) => deg[b] - deg[a] || (a - b)));
       const clOrder = clusters.map((c, ci) => ci).sort((a, b) => members[b].length - members[a].length || (a - b));
       const rad = members.map((m) => 9 + 9.5 * Math.sqrt(Math.max(1, m.length - 0.5)) * 0.85);
+      // A flat "table": every area has its own fixed spot on a ring, its folders packed together, notes lying flat.
+      const areaAngle = {};
       (function layout3d() {
         const GOLD = Math.PI * (3 - Math.sqrt(5));
         const SPACE = 9.5;
-        const centers = new Array(C);
-        const rmax = Math.max(...rad);
-        const M = clOrder.length - 1;
-        const cell = 2 * rmax + 30;
-        const Rs = Math.max(rad[clOrder[0]] + rmax + 14, Math.sqrt((Math.max(1, M) * cell * cell) / Math.PI) * 1.05);
-        centers[clOrder[0]] = new V3();
-        clOrder.slice(1).forEach((ci, k) => {
-          const r = Math.sqrt((k + 0.7) / (M + 0.2)), a = k * GOLD;
-          centers[ci] = new V3(Math.cos(a) * r * Rs, Math.sin(a) * r * Rs, 0);
-        });
-        const asp = Math.pow(Math.min(2.2, Math.max(0.4, (wrap.clientWidth || window.innerWidth || 800) / (wrap.clientHeight || (window.innerHeight * 0.75) || 600))), 0.8);   // tall phone screens get a tall map
-        centers.forEach((c) => { c.x *= asp; c.y /= asp; });
-        for (let it = 0; it < 400; it++) {
-          let moved = false;
-          for (let a = 0; a < centers.length; a++) for (let b = a + 1; b < centers.length; b++) {
-            const dx = centers[b].x - centers[a].x, dy = centers[b].y - centers[a].y;
-            const d = Math.hypot(dx, dy) || 0.01, need = rad[a] + rad[b] + 16;
-            if (d < need) { const f = (need - d) / 2 / d; centers[a].x -= dx * f; centers[a].y -= dy * f; centers[b].x += dx * f; centers[b].y += dy * f; moved = true; }
-          }
-          if (!moved) break;
-        }
-        members.forEach((m, ci) => {
-          const layer = (areaKeys.indexOf(clArea[ci]) - (areaKeys.length - 1) / 2) * LAYER;
-          m.forEach((i, k) => {
-            lz[i] = layer;
-            if (k === 0) { bz[i] = 0; pos[i].set(centers[ci].x, centers[ci].y, layer); return; }
-            const rr = SPACE * Math.sqrt(k), a = k * GOLD;
-            bz[i] = ((k % 3) - 1) * 1.2;
-            pos[i].set(centers[ci].x + Math.cos(a) * rr, centers[ci].y + Math.sin(a) * rr, bz[i] + layer);
+        const RANK = ['00_System', '01_Personal', '02_Design_Rules', '03_Ideas', '04_Projects', '05_School', '06_Memories'];
+        const rk = (k) => { const i = RANK.indexOf(k); return i < 0 ? 99 : i; };
+        const groups = areaKeys.map((key) => {
+          const list = clOrder.filter((ci) => clArea[ci] === key);
+          const at = new Map(), done = [];
+          list.forEach((ci, n) => {
+            let x = 0, z = 0;
+            for (let t = 0; n && t < 4000; t++) {
+              const r = 2 + t * 0.7, q = t * 0.55; x = Math.cos(q) * r; z = Math.sin(q) * r * 0.8;
+              if (done.every((o) => Math.hypot(at.get(o)[0] - x, at.get(o)[1] - z) > rad[o] + rad[ci] + 8)) break;
+            }
+            at.set(ci, [x, z]); done.push(ci);
           });
+          let R = 0; for (const ci of list) R = Math.max(R, Math.hypot(...at.get(ci)) + rad[ci]);
+          return { key, at, R };
         });
+        const ring = groups.filter((g) => g.key !== '').sort((a, b) => rk(a.key) - rk(b.key));
+        const gap = 26;
+        const around = ring.reduce((t, g) => t + 2 * g.R + gap, 0);
+        const RR = Math.max(around / (2 * Math.PI), Math.max(0, ...ring.map((g) => g.R)) + 34);
+        let acc = 0;
+        ring.forEach((g) => { const share = (2 * g.R + gap) / around; g.a = (acc + share / 2) * Math.PI * 2; acc += share; });
+        for (const g of groups) {
+          // Tall (phone) screens get a narrow, deep ring so the overview fills the screen.
+          const tall = (wrap.clientWidth || window.innerWidth) < (wrap.clientHeight || window.innerHeight) * 0.8;
+          const gx = g.key === '' ? 0 : Math.sin(g.a) * RR * (tall ? 0.62 : 1), gz = g.key === '' ? 0 : Math.cos(g.a) * RR * (tall ? 1.7 : 1);
+          areaAngle[g.key] = g.key === '' ? 0 : g.a;
+          for (const [ci, [dx, dz]] of g.at) {
+            members[ci].forEach((i, k) => {
+              const rr = SPACE * Math.sqrt(k), q = k * GOLD;
+              lz[i] = 0; bz[i] = 0;
+              pos[i].set(gx + dx + Math.cos(q) * rr, k === 0 ? 5 : 0, gz + dz + Math.sin(q) * rr);
+            });
+          }
+        }
       })();
       for (let i = 0; i < N; i++) home[i].copy(pos[i]);
       // Folder geometry (halo center and radius), recomputed when the layers move apart.
@@ -329,9 +335,10 @@
       const dropSprite = (lb) => { if (!lb.sp) return; scene.remove(lb.sp); lb.sp.material.map.dispose(); lb.sp.material.dispose(); lb.sp = null; lb.a = 0; liveTex--; };
 
       // ---------- camera ----------
-      const cam = { yaw: 0, pitch: 0.08, dist: 320, target: new V3() };
-      const HOME = { yaw: 0, pitch: 0.08 };
-      const VIEWS = { front: { yaw: 0, pitch: 0.08, spread: 1 }, top: { yaw: 0.35, pitch: 1.12, spread: 4.5 }, side: { yaw: 1.32, pitch: 0.12, spread: 4.5 }, iso: { yaw: 0.78, pitch: 0.52, spread: 3.5 } };
+      const cam = { yaw: 0, pitch: 0.9, dist: 320, target: new V3() };
+      const HOME = { yaw: 0, pitch: (host.clientWidth || window.innerWidth) < (host.clientHeight || window.innerHeight) * 0.8 ? 1.2 : 0.9 };
+      const PMIN = 0.35, PMAX = 1.45;   // always look down at the table: never upside down
+      const VIEWS = { front: { yaw: 0, pitch: 0.9, spread: 1 }, top: { yaw: 0, pitch: 1.45, spread: 1 }, side: { yaw: Math.PI / 2, pitch: 0.55, spread: 1 }, iso: { yaw: Math.PI / 4, pitch: 0.7, spread: 1 } };
       const DMIN = 4;
       let DMAX = 2500, fitDist = 320;
       const camPos = new V3(), dirV = new V3(0, 0, 1), rightV = new V3(1, 0, 0), upV = new V3(0, 1, 0), fwdV = new V3(0, 0, -1);
@@ -426,7 +433,7 @@
       const applyPose = (p) => { cam.yaw = p.yaw; cam.pitch = p.pitch; cam.dist = p.dist; cam.target.copy(p.target); };
       function flyTo(to, o = {}) {
         const base = fly ? fly.to : cur();
-        const t = { yaw: to.yaw !== undefined ? to.yaw : base.yaw, pitch: clamp(to.pitch !== undefined ? to.pitch : base.pitch, -1.5, 1.5), dist: clampD(to.dist !== undefined ? to.dist : base.dist), target: (to.target || base.target).clone() };
+        const t = { yaw: to.yaw !== undefined ? to.yaw : base.yaw, pitch: clamp(to.pitch !== undefined ? to.pitch : base.pitch, PMIN, PMAX), dist: clampD(to.dist !== undefined ? to.dist : base.dist), target: (to.target || base.target).clone() };
         goal = null; vel.yaw = vel.pitch = vel.px = vel.py = 0;
         if (reduce || o.instant) { fly = null; applyPose(t); place(); kick(); return; }
         const from = cur();
@@ -457,7 +464,7 @@
           if (doneD) goal = null; else more = true;
         }
         if (Math.abs(vel.yaw) > 0.01 || Math.abs(vel.pitch) > 0.01) {
-          cam.yaw += vel.yaw * dt; cam.pitch = clamp(cam.pitch + vel.pitch * dt, -1.5, 1.5);
+          cam.yaw += vel.yaw * dt; cam.pitch = clamp(cam.pitch + vel.pitch * dt, PMIN, PMAX);
           const k = Math.exp(-dt * 3.4); vel.yaw *= k; vel.pitch *= k; more = true;
         } else { vel.yaw = vel.pitch = 0; }
         if (Math.abs(vel.px) > 4 || Math.abs(vel.py) > 4) {
@@ -651,8 +658,8 @@
         tour.k = (tour.k + 1) % tour.steps.length;
         const st = tour.steps[tour.k];
         const dir = tour.k % 2 ? 1 : -1;
-        let yaw = 0.22 * dir, pitch = 0.2, ids;
-        if (st.all) { ids = visibleIds(); yaw = HOME.yaw; pitch = HOME.pitch; } else ids = members[st.ci];
+        let yaw = 0.22 * dir, pitch = 0.85, ids;
+        if (st.all) { ids = visibleIds(); yaw = HOME.yaw; pitch = HOME.pitch; } else { ids = members[st.ci]; yaw = areaAngle[clArea[st.ci]] + 0.15 * dir; }
         const p = poseFor(ids.length ? ids : order, yaw, pitch, { minR: 14 });
         tour.phase = 'fly';
         flyTo({ yaw, pitch, dist: p.dist, target: p.target }, { dur: 1700, done: () => { if (tour) { tour.phase = 'dwell'; tour.t0 = performance.now(); tour.baseYaw = cam.yaw; tour.basePitch = cam.pitch; } } });
@@ -663,13 +670,16 @@
         if (!tour) return false;
         if (tour.phase === 'dwell') {
           const u = (now - tour.t0) / 1000;
-          if (!reduce) { cam.yaw = tour.baseYaw + 0.2 * Math.sin(u * 0.55); cam.pitch = clamp(tour.basePitch + 0.04 * Math.sin(u * 0.4), -1.5, 1.5); }
+          if (!reduce) { cam.yaw = tour.baseYaw + 0.2 * Math.sin(u * 0.55); cam.pitch = clamp(tour.basePitch + 0.04 * Math.sin(u * 0.4), PMIN, PMAX); }
           if (u > 4.2) tourNext();
         }
         return true;
       };
 
       // ---------- labels ----------
+      // In the overview only one name per area is shown; subfolder and note names appear once you zoom in.
+      const isHead = clusters.map((c, ci) => ci === (clusters.indexOf(clArea[ci]) >= 0 ? clusters.indexOf(clArea[ci]) : clOrder.find((o) => clArea[o] === clArea[ci])));
+      const far = () => labelMode === 'auto' && !matches && cam.dist > fitDist * 0.7;
       let labelMode = S.labelMode;
       const placed = [];
       const collides = (x0, y0, x1, y1) => { for (let k = 0; k < placed.length; k++) { const q = placed[k]; if (x0 < q[2] && x1 > q[0] && y0 < q[3] && y1 > q[1]) return true; } return false; };
@@ -712,7 +722,7 @@
         if (showF) {
           for (const c of clOrder) {
             const lb = folderLabels[c];
-            if (cv[c] < 0.05) continue;
+            if (cv[c] < 0.05 || (far() && !isHead[c])) continue;
             const ce = cen[c];
             const dx = ce.x - camPos.x, dy = ce.y - camPos.y, dz = ce.z - camPos.z;
             const zv = dx * fwdV.x + dy * fwdV.y + dz * fwdV.z; if (zv <= 0.05) continue;
@@ -738,7 +748,7 @@
           }
         }
         // 3) note names: most linked first, then by closeness to the middle of the screen; collision culling in screen space.
-        if (showN) {
+        if (showN && !far()) {
           cand.length = 0;
           for (let i = 0; i < N; i++) {
             if (nodeLabels[i].ta > 0 || op[i] < 0.3 || zvA[i] <= 0.05) continue;
@@ -878,7 +888,7 @@
         if (Math.abs(lineTarget - lo) > 0.004) { lo += (lineTarget - lo) * (1 - Math.exp(-dt / 0.12)); lineMat.opacity = lo; more = true; } else lineMat.opacity = lineTarget;
         lines.visible = lineMat.opacity > 0.01;
         if (linkPosDirty) {
-          for (let l = 0; l < L; l++) { const a = pos[links[l][0]], b = pos[links[l][1]]; lenF[l] = clamp(1.3 - a.distanceTo(b) / (vaultR * 1.1), 0.16, 1); linePos[l * 6] = a.x; linePos[l * 6 + 1] = a.y; linePos[l * 6 + 2] = a.z; linePos[l * 6 + 3] = b.x; linePos[l * 6 + 4] = b.y; linePos[l * 6 + 5] = b.z; }
+          for (let l = 0; l < L; l++) { const a = pos[links[l][0]], b = pos[links[l][1]]; lenF[l] = clamp(1.3 - a.distanceTo(b) / (vaultR * 1.1), 0.16, 1); linePos[l * 6] = a.x; linePos[l * 6 + 1] = a.y; linePos[l * 6 + 2] = a.z; const far = clArea[cl[links[l][0]]] !== clArea[cl[links[l][1]]], e = far ? a : b; linePos[l * 6 + 3] = e.x; linePos[l * 6 + 4] = e.y; linePos[l * 6 + 5] = e.z; }
           lineGeo.attributes.position.needsUpdate = true; linkPosDirty = false;
         }
         if (linkColDirty) {
@@ -1004,8 +1014,8 @@
         } else if (drag.kind === 'pan') {
           panPx(dx, dy); drag.vx = lerp(drag.vx || 0, (dx / dtm) * 1000, 0.4); drag.vy = lerp(drag.vy || 0, (dy / dtm) * 1000, 0.4); place(); kick();
         } else if (drag.kind === 'orbit' && (drag.moved > 3 || drag.slid)) {
-          const sens = drag.touch ? 0.0065 : 0.007;
-          cam.yaw -= dx * sens; cam.pitch = clamp(cam.pitch + dy * sens, -1.5, 1.5);
+          const sens = drag.touch ? 0.005 : 0.0055;
+          cam.yaw -= dx * sens; cam.pitch = clamp(cam.pitch + dy * sens * 0.45, PMIN, PMAX);
           vel.yaw = lerp(vel.yaw, (-dx * sens / dtm) * 1000, 0.45); vel.pitch = lerp(vel.pitch, (dy * sens / dtm) * 1000, 0.45);
           clearView(); el.style.cursor = 'grabbing'; place(); kick();
         }
@@ -1037,7 +1047,7 @@
             vel.yaw = vel.pitch = 0;
             pointFrom(e);
             const fc = pickFolder(e.clientX, e.clientY), now = performance.now(), [nx, ny] = ndc(e.clientX, e.clientY);
-            if (fc >= 0) { lastTap = null; focusIds(members[fc]); }
+            if (fc >= 0) { lastTap = null; api.focusFolder(clusters[fc] || ''); }
             else if (lastTap && now - lastTap.t < 330 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 32) { lastTap = null; if (cam.dist < DMIN * 4) fitView(true); else zoomAt(2.6, nx, ny); }
             else { lastTap = { t: now, x: e.clientX, y: e.clientY }; if (selected >= 0) select(-1); }
           } else if (!fresh) { vel.yaw = vel.pitch = 0; }
@@ -1148,7 +1158,13 @@
         getZoomPercent() { return Math.round((fitDist / cam.dist) * 100); },
         getZoom() { return fitDist / cam.dist; },
         focusNode(path) { const i = idx.get(path); if (i === undefined) return false; stopTour(); focusNodeIdx(i); return true; },
-        focusFolder(dir) { stopTour(); const ids = clusterIds(dir); if (!ids.length) return false; ids.forEach((i) => unhide(i)); focusIds(ids, { minR: 14 }); emit(true); return true; },
+        focusFolder(dir) {
+          stopTour(); const ids = clusterIds(dir); if (!ids.length) return false;
+          ids.forEach((i) => unhide(i)); touched = true; S.view = null;
+          const yaw = areaAngle[clArea[cl[ids[0]]]] || 0, pitch = 0.85;
+          const p = poseFor(ids, yaw, pitch, { minR: 22 });
+          flyTo({ yaw, pitch, dist: p.dist, target: p.target }); poke(); emit(true); return true;
+        },
         setAreaFilter(keys) { setAreaFilter(keys); },
         setSearch(t) { setSearch(t); },
         getMatchCount() { return matchCount; },

@@ -362,14 +362,23 @@
     let leg = host.querySelector('.graph-legend');
     if (!leg) leg = legend(host, nodes.map((n) => n.p));
     const legTip = h('span', 'gx-ltip'); leg.append(legTip);
-    leg.setAttribute('role', 'group'); leg.setAttribute('aria-label', 'Areas: tap to show or hide, double-tap to show only one');
-    let lastK = null, lastT = 0, lastPrev = null, tipTimer = 0;
+    leg.setAttribute('role', 'group'); leg.setAttribute('aria-label', 'Jump to an area');
+    const jumpAll = h('button', 'graph-legend-item gx-all'); jumpAll.type = 'button'; jumpAll.dataset.all = '1'; jumpAll.setAttribute('aria-label', 'Show everything');
+    const allNm = h('span', 'nm'); allNm.textContent = 'All'; jumpAll.append(allNm); leg.prepend(jumpAll);
+    let here = null;
+    const markHere = () => { for (const x of leg.querySelectorAll('.graph-legend-item')) x.classList.toggle('here', x.dataset.all ? here === null : x.dataset.key === here); };
+    markHere();
     leg.addEventListener('click', (e) => {
-      const it = e.target.closest('.graph-legend-item'); if (!it || !has('setAreaFilter')) return;
-      const k = it.dataset.key, now = Date.now();
-      if (lastK === k && now - lastT < 330) { filter = lastPrev; lastK = null; filter = filter && filter.length === 1 && filter[0] === k ? null : [k]; applyFilter(); }
-      else { lastPrev = filter; lastK = k; lastT = now; toggleArea(k, true); }
-      const a = areas.get(k); if (a) { legTip.textContent = a.label + ' · ' + a.count; leg.classList.add('tip'); clearTimeout(tipTimer); tipTimer = setTimeout(() => leg.classList.remove('tip'), 1800); }
+      const it = e.target.closest('.graph-legend-item'); if (!it) return;
+      if (it.dataset.all || it.dataset.key === here) { here = null; call('goHome'); }
+      else {
+        const k = it.dataset.key;
+        if (filter && !filter.includes(k)) { filter = [...filter, k]; applyFilter(); }
+        here = k;
+        if (k === '') { const n = nodes.find((x) => !x.p.includes('/')); if (n) call('focusNode', n.p); }
+        else call('focusFolder', k);
+      }
+      markHere();
     });
 
     // ---- behaviour ----
@@ -413,7 +422,7 @@
       fsBtn.replaceChild(icon(fs ? 'unfull' : 'full'), fsBtn.firstChild); fsBtn.setAttribute('aria-pressed', String(fs));
       for (const [k, c] of chips) { const on = !filter || filter.includes(k); c.setAttribute('aria-pressed', String(on)); }
       for (const it of leg.querySelectorAll('.graph-legend-item')) { const on = !filter || filter.includes(it.dataset.key); it.setAttribute('aria-pressed', String(on)); it.classList.toggle('off', !on); }
-      leg.classList.toggle('live', has('setAreaFilter'));
+      leg.classList.add('live');
       onlyBtn.disabled = curKey() == null;
       // card
       const show = !!selected && selected !== dismissed;
