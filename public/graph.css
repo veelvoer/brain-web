@@ -207,3 +207,6 @@
 .graph-legend.fade-r { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
 .graph-legend.fade-l { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent); }
 .graph-legend.fade-l.fade-r { -webkit-mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
+
+/* Blurring what is behind the buttons means redoing it every frame over a moving 3D canvas: solid there instead. */
+.graph:has(.graph3d) :is(.gx-bar, .gx-pop, .gx-card, .gx-help, .graph-legend, .gx-toast, .gx-extra) { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--card); }

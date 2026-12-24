@@ -1011,6 +1011,8 @@
       setLinksVisible(v) { linksVisible = !!v; dirty = true; kick(); },
       setHighlightMode(m) { highlightMode = m === 'off' || m === 'none' ? 'off' : 'neighbors'; setHl(); },
       getState,
+      getCamera() { const t = tween; return t ? { x: t.x1, y: t.y1, k: t.k1 } : { x: view.x, y: view.y, k: view.k }; },
+      setCamera(c) { tween = null; goal = null; inertia = null; touched = true; view.k = c.k; view.x = c.x; view.y = c.y; clampView(); dirty = true; kick(); },
       // Where things are on screen right now (client pixels): used by tests and tools.
       screenInfo() {
         const r = canvas.getBoundingClientRect();

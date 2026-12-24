@@ -505,7 +505,7 @@
     if (r.name === 'search') { history.replaceState(null, '', S.prevHash); openPalette(r.q); return; }
     await flush();
     if (token !== routeToken) return;
-    if (S.graph && r.name !== 'graph') { S.graph.destroy(); S.graph = null; }
+    if (S.graph && r.name !== 'graph') { saveGraphView(); S.graph.destroy(); S.graph = null; }
     S.route = r;
     S.prevHash = location.hash || '#/';
     closeOverlays();
@@ -842,6 +842,11 @@
     const same = S.notes.filter((n) => titleOf(n.p).toLowerCase() === t.toLowerCase()).length > 1;
     return same ? `${pretty(p.split('/')[0])} · ${t}` : t;
   }
+  // Leaving the graph (open a note) and coming back keeps the same zoom and place.
+  function saveGraphView() {
+    const cam = S.graph && S.graph.getCamera && S.graph.getCamera();
+    if (cam) S.graphView = { is3d: !!$('#graph .graph3d'), cam, here: $('.graph-legend-item.here')?.dataset.key };
+  }
   async function viewGraph() {
     if (S.graph) { try { S.graph.destroy(); } catch (e) { /* already gone */ } S.graph = null; }   // re-render (2D <-> 3D): free the old graph and its toolbar first
     const main = $('#main');
@@ -869,9 +874,12 @@
         g = Graph.mount($('#graph'), mountOpts);
       }
       S.graph = g;
+      const back = S.graphView;
+      if (back && back.is3d === is3d) g.setCamera(back.cam);
       if (window.GraphColors && GraphColors.ui) {
         gui = GraphColors.ui($('#graph'), g, { nodes, edges, current, label: graphLabel, is3d, onOpen: (p) => go(noteHash(p)), onToggle3d: () => { S.graph3d = !S.graph3d; store.set('graph3d', S.graph3d); renderRoute(); } });
         if (lastState) gui.update(lastState);
+        if (back && back.here !== undefined) for (const x of document.querySelectorAll('.graph-legend-item')) x.classList.toggle('here', x.dataset.key === back.here);
         const destroy = g.destroy;
         g.destroy = function () { gui.destroy(); return destroy && destroy.apply(this, arguments); };
       }

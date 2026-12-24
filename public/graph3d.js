@@ -124,7 +124,7 @@
 
       // ---------- renderer / scene ----------
       const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
-      let pr = Math.min(window.devicePixelRatio || 1, 2);
+      let pr = Math.min(window.devicePixelRatio || 1, 1.5);   // 2x costs far too much fill on phones
       const PR0 = pr;
       renderer.setPixelRatio(pr);
       renderer.setClearColor(0x000000, 0);
@@ -791,7 +791,7 @@
           if (cx + wPx / 2 < -4 || cx - wPx / 2 > W + 4 || cy + hPx / 2 < -4 || cy - hPx / 2 > H + 4) return false;
           const b = [cx - wPx * 0.46, cy - hPx * 0.41, cx + wPx * 0.46, cy + hPx * 0.41];
           if (check && collides(b[0], b[1], b[2], b[3])) return false;
-          if (balls) for (let j = 0; j < N; j++) { if (j === i || op[j] < 0.3 || rPx[j] < 2.5) continue; const rr = rPx[j] * 0.92; if (scrX[j] + rr > b[0] && scrX[j] - rr < b[2] && scrY[j] + rr > b[1] && scrY[j] - rr < b[3]) return false; }
+          if (balls && !lowRes) for (let j = 0; j < N; j++) { if (j === i || op[j] < 0.3 || rPx[j] < 2.5) continue; const rr = rPx[j] * 0.92; if (scrX[j] + rr > b[0] && scrX[j] - rr < b[2] && scrY[j] + rr > b[1] && scrY[j] - rr < b[3]) return false; }
           placed.push(b);
           lb.ta = Math.min(1, op[i] * (check ? 1 : 1));
           lb.fs = fs; lb.hPx = hPx; lb.off = off; lb.dx = 0; lb.lead = null;
@@ -934,7 +934,9 @@
       }
 
       // ---------- the render loop ----------
-      let frameEma = 0.016, slowFrames = 0, lastRender = 0;
+      let frameEma = 0.016, slowFrames = 0, lastRender = 0, lowRes = false, settle = 0;
+      // Draw at 1x while the camera moves, sharpen again once it rests.
+      const setLowRes = (on) => { if (on === lowRes) return; lowRes = on; renderer.setPixelRatio(on ? Math.min(1, pr) : pr); resize(); renderDirty = true; };
       const _v = new V3();
       function loop(ts) {
         state.raf = 0;
@@ -975,6 +977,10 @@
           // Only the soft pulse of the ring may keep us running (at a calm 30 fps), and only for a few seconds after you touched something.
           if (curRing && !reduce && !document.hidden && now < pulseUntil) { if (now - lastRender < 30) { state.raf = requestAnimationFrame(loop); return; } } else { lastTs = 0; return; }
         }
+        const moving = !!(fly || goal || vel.yaw || vel.pitch || vel.px || vel.py || dragIdx >= 0 || pinch || (drag && drag.moved > 8));
+        clearTimeout(settle);
+        if (moving) { setLowRes(true); settle = setTimeout(() => { if (!state.destroyed) { setLowRes(false); kick(); } }, 180); }
+        else setLowRes(false);
         place();
         const entScale = (i) => (entering ? easeBack(clamp((now - t0 - entDelay[i]) / 300, 0, 1)) : 1);
         // Project every note.
@@ -1070,7 +1076,7 @@
         // Slow frames (software GL, weak phones): lower the pixel ratio a step.
         if (more && rawDt > 0.001 && rawDt < 0.5) {
           frameEma = frameEma * 0.9 + rawDt * 0.1;
-          if (frameEma > 0.036) { if (++slowFrames > 25 && pr > 1) { pr = Math.max(1, pr - 0.25); renderer.setPixelRatio(pr); resize(); slowFrames = 0; frameEma = 0.016; } } else slowFrames = 0;
+          if (frameEma > 0.036) { if (++slowFrames > 25 && pr > 1) { pr = Math.max(1, pr - 0.25); renderer.setPixelRatio(lowRes ? Math.min(1, pr) : pr); resize(); slowFrames = 0; frameEma = 0.016; } } else slowFrames = 0;
         }
         if (more || (curRing && !reduce && now < pulseUntil)) state.raf = requestAnimationFrame(loop); else lastTs = 0;
       }
@@ -1308,6 +1314,11 @@
         setLabelMode(m) { if (!['auto', 'all', 'folders', 'none'].includes(m)) return; S.labelMode = labelMode = m; kick(); emit(true); },
         setLinksVisible(v) { S.linksVisible = !!v; linkColDirty = true; kick(); emit(true); },
         getState,
+        getCamera() { const p = fly ? fly.to : cur(); return { yaw: p.yaw, pitch: p.pitch, dist: p.dist, target: p.target.toArray(), spot: spot ? [...spot] : null }; },
+        setCamera(c) {
+          stopTour(); cancelMotion(); entering = false; touched = true; S.view = null; spot = c.spot;
+          applyPose({ yaw: c.yaw, pitch: c.pitch, dist: c.dist, target: new V3().fromArray(c.target) }); place(); kick(); emit(true);
+        },
         // Where things are on screen right now (client pixels): used by tests and tools.
         screenInfo() {
           const r = el.getBoundingClientRect(), out = [];
@@ -1364,6 +1375,7 @@
           state.destroyed = true;
           cancelAnimationFrame(state.raf);
           clearTimeout(holdTimer);
+          clearTimeout(settle);
           ro.disconnect();
           document.removeEventListener('keydown', onKey);
           for (const lb of nodeLabels) dropSprite(lb);
@@ -1412,6 +1424,7 @@
       setAreaFilter(keys) { if (state.api) state.api.setAreaFilter(keys); else S.filter = Array.isArray(keys) && keys.length ? [...keys] : null; },
       setSearch(t) { if (state.api) state.api.setSearch(t); else S.search = String(t || ''); },
       getMatchCount() { return state.api ? state.api.getMatchCount() : nodes.length; },
+      getCamera() { return state.api ? state.api.getCamera() : null; }, setCamera: later('setCamera'),
       setLabelMode(m) { if (state.api) state.api.setLabelMode(m); else if (['auto', 'all', 'folders', 'none'].includes(m)) S.labelMode = m; },
       setLinksVisible(v) { if (state.api) state.api.setLinksVisible(v); else S.linksVisible = !!v; },
       getState() { return state.api ? state.api.getState() : { zoomPercent: 100, mode: '3d', selected: S.selected, labelMode: S.labelMode, linksVisible: S.linksVisible, filter: S.filter ? [...S.filter] : null, search: S.search, autoTour: S.autoTour, view: S.view }; },
