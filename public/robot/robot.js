@@ -72,30 +72,52 @@ function listen() {
   state = 'listen';
   try { rec.start(); } catch (_) { state = 'idle'; }
 }
-function speak(text) {
-  say(text); state = 'talk';
-  let done = false;
-  const next = () => { if (done) return; done = true; clearTimeout(guard); state = 'idle'; setTimeout(listen, 300); };
-  const guard = setTimeout(next, 4000 + text.length * 110);   // some phones never fire "end"
+let actx = null, playing = null;
+const api = (body) => fetch('/api/robot', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'brain' }, body: JSON.stringify(body) });
+function hush() {
+  speechSynthesis.cancel();
+  if (playing) { playing.onended = null; try { playing.stop(); } catch (_) {} playing = null; }
+}
+// Plays the server's voice; without it the phone's own voice.
+async function speak(text, audio) {
+  say(text); state = 'talk'; hush();
+  let done = false, guard = 0;
+  const next = () => { if (done) return; done = true; clearTimeout(guard); playing = null; state = 'idle'; setTimeout(listen, 300); };
+  if (audio && actx) {
+    try {
+      await actx.resume();
+      const buf = await actx.decodeAudioData(Uint8Array.from(atob(audio), (c) => c.charCodeAt(0)).buffer);
+      playing = actx.createBufferSource(); playing.buffer = buf; playing.connect(actx.destination);
+      playing.onended = next; guard = setTimeout(next, buf.duration * 1000 + 1500); playing.start();
+      return;
+    } catch (_) { /* fall back to the phone voice */ }
+  }
+  guard = setTimeout(next, 4000 + text.length * 110);   // some phones never fire "end"
   const u = new SpeechSynthesisUtterance(text); u.lang = 'nl-BE'; u.onend = next; u.onerror = next;
-  speechSynthesis.cancel(); speechSynthesis.speak(u);
+  speechSynthesis.speak(u);
+}
+async function greet(text) {
+  let audio = null;
+  try { audio = (await (await api({ say: text })).json()).audio; } catch (_) {}
+  speak(text, audio);
 }
 async function ask(text) {
   if (state === 'think') return;
   if (rec) { rec.onend = null; rec.abort(); rec = null; }
   state = 'think'; say('Jij: ' + text);
   try {
-    const r = await fetch('/api/robot', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'brain' }, body: JSON.stringify({ text, history }) });
+    const r = await api({ text, history });
     if (r.status === 401) { state = 'idle'; paused = true; $('txt').textContent = 'Eerst inloggen: '; const a = document.createElement('a'); a.href = '/'; a.textContent = 'open je brain'; $('txt').append(a); return; }
     const j = await r.json();
     if (!r.ok) return speak(j.error || 'Er ging iets mis.');
     history.push({ me: true, t: text }, { me: false, t: j.answer });
-    speak(j.answer);
+    speak(j.answer, j.audio);
   } catch (_) { speak('Ik kan de server niet bereiken.'); }
 }
 
 $('go').onclick = () => {
-  running = true; $('start').hidden = true; 
+  running = true;
+  const AC = window.AudioContext || window.webkitAudioContext; if (AC) { actx = actx || new AC(); actx.resume(); }   // must happen on the tap $('start').hidden = true; 
   if (navigator.wakeLock) { const wake = () => navigator.wakeLock.request('screen').catch(() => {}); wake(); document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && wake()); }
   start();
 };
@@ -110,11 +132,11 @@ async function start() {
   say('');
   if (cam) follow().catch(() => say('De camera start niet, dus ik volg je niet.'));
   if (!mic) { paused = true; return say('Microfoon geblokkeerd. Tik op het slotje naast het adres, zet Microfoon en Camera op Toestaan en herlaad.'); }
-  speak(SR ? 'Hallo! Zeg maar iets.' : 'Hallo! Deze browser verstaat geen spraak. Open mij in Chrome.');
+  greet(SR ? 'Hallo! Zeg maar iets.' : 'Hallo! Deze browser verstaat geen spraak. Open mij in Chrome.');
 }
 cv.addEventListener('click', () => {
   if (!running) return;
-  if (state === 'talk') { speechSynthesis.cancel(); state = 'idle'; paused = false; return void setTimeout(listen, 200); }
+  if (state === 'talk') { hush(); state = 'idle'; paused = false; return void setTimeout(listen, 200); }
   paused = !paused;
   if (paused && rec) rec.abort();
   say(paused ? 'Gepauzeerd. Tik om verder te gaan.' : '');
