@@ -97,9 +97,21 @@ async function ask(text) {
 $('go').onclick = () => {
   running = true; $('start').hidden = true; 
   if (navigator.wakeLock) { const wake = () => navigator.wakeLock.request('screen').catch(() => {}); wake(); document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && wake()); }
-  follow().catch(() => say('Geen camera, dus ik volg je niet.'));
-  speak(SR ? 'Hallo! Zeg maar iets.' : 'Hallo! Deze browser verstaat geen spraak. Open mij in Chrome.');
+  start();
 };
+// Ask for camera and microphone up front, so the phone shows both questions before anything else happens.
+async function start() {
+  const md = navigator.mediaDevices;
+  if (!md || !md.getUserMedia) { paused = true; return say('Deze browser geeft geen toegang tot camera en microfoon. Open de link in Chrome.'); }
+  const ask1 = (c) => md.getUserMedia(c).then((s) => { s.getTracks().forEach((t) => t.stop()); return true; }, () => false);
+  say('Sta camera en microfoon toe…');
+  const mic = await ask1({ audio: true });
+  const cam = await ask1({ video: { facingMode: 'user' } });
+  say('');
+  if (cam) follow().catch(() => say('De camera start niet, dus ik volg je niet.'));
+  if (!mic) { paused = true; return say('Microfoon geblokkeerd. Tik op het slotje naast het adres, zet Microfoon en Camera op Toestaan en herlaad.'); }
+  speak(SR ? 'Hallo! Zeg maar iets.' : 'Hallo! Deze browser verstaat geen spraak. Open mij in Chrome.');
+}
 cv.addEventListener('click', () => {
   if (!running) return;
   if (state === 'talk') { speechSynthesis.cancel(); state = 'idle'; paused = false; return void setTimeout(listen, 200); }

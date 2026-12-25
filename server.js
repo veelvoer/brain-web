@@ -369,9 +369,9 @@ async function serveStatic(req, res, pathname) {
   if (!st || !st.isFile()) return send(res, 404, 'Not found');
   const etag = `W/"${st.size}-${Math.floor(st.mtimeMs)}"`;
   const headers = { 'Content-Type': STATIC[extOf(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache', ETag: etag };
+  if (p.startsWith('/robot/')) headers['Permissions-Policy'] = 'camera=(self), microphone=(self), geolocation=()';
   if (req.headers['if-none-match'] === etag) return send(res, 304, '', headers);
   headers['Content-Length'] = st.size;
-  if (p.startsWith('/robot/')) headers['Permissions-Policy'] = 'camera=(self), microphone=(self), geolocation=()';
   res.writeHead(200, { ...SEC_HEADERS, ...headers });
   if (req.method === 'HEAD') return res.end();
   fs.createReadStream(file).pipe(res);
