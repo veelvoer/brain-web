@@ -1,12 +1,10 @@
 html,body{margin:0;height:100%;background:#000;color:#dde3e8;overflow:hidden;font:16px system-ui,sans-serif;touch-action:manipulation}
 canvas{position:fixed;left:0;top:0;width:100%;height:100%}
 #start{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;text-align:center;padding:24px;background:#000}
-#start[hidden],#type[hidden]{display:none}
+#start[hidden]{display:none}
 #start p{max-width:20em;color:#8b949c;margin:0}
 h1{margin:0;font-size:32px}
 button{font:inherit;color:#dde3e8;background:#1b1d21;border:1px solid #3a3d44;border-radius:999px;padding:12px 24px;min-height:44px}
 button:active{background:#2a2d33}
-#txt{position:fixed;left:16px;right:16px;bottom:72px;margin:0;text-align:center;color:#9aa3ab;pointer-events:none}
+#txt{position:fixed;left:16px;right:16px;bottom:24px;margin:0;text-align:center;color:#9aa3ab;pointer-events:none}
 #txt a{color:#ffb48a;pointer-events:auto}
-#type{position:fixed;left:12px;right:12px;bottom:12px;display:flex;gap:8px}
-#in{flex:1;min-width:0;font:inherit;color:#dde3e8;background:#101114;border:1px solid #2a2d33;border-radius:999px;padding:0 16px}

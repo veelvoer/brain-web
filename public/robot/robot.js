@@ -65,7 +65,7 @@ function listen() {
   let heard = '';
   rec.onresult = (e) => { heard = e.results[0][0].transcript; };
   rec.onerror = (e) => {
-    if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { paused = true; say('Microfoon geweigerd. Sta hem toe bij de site-instellingen, of typ.'); }
+    if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { paused = true; say('Microfoon geweigerd. Sta hem toe bij de site-instellingen en herlaad.'); }
     else if (e.error === 'network') { paused = true; say('Spraakherkenning heeft geen verbinding. Tik om opnieuw te proberen.'); }
   };
   rec.onend = () => { rec = null; state = 'idle'; if (heard) ask(heard); else setTimeout(listen, 400); };
@@ -95,10 +95,10 @@ async function ask(text) {
 }
 
 $('go').onclick = () => {
-  running = true; $('start').hidden = true; $('type').hidden = false;
+  running = true; $('start').hidden = true; 
   if (navigator.wakeLock) { const wake = () => navigator.wakeLock.request('screen').catch(() => {}); wake(); document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && wake()); }
   follow().catch(() => say('Geen camera, dus ik volg je niet.'));
-  speak(SR ? 'Hallo! Zeg maar iets.' : 'Hallo! Deze browser verstaat geen spraak, dus typ maar.');
+  speak(SR ? 'Hallo! Zeg maar iets.' : 'Hallo! Deze browser verstaat geen spraak. Open mij in Chrome.');
 };
 cv.addEventListener('click', () => {
   if (!running) return;
@@ -108,4 +108,3 @@ cv.addEventListener('click', () => {
   say(paused ? 'Gepauzeerd. Tik om verder te gaan.' : '');
   if (!paused) listen();
 });
-$('type').onsubmit = (e) => { e.preventDefault(); const t = $('in').value.trim(); if (!t) return; $('in').value = ''; paused = false; speechSynthesis.cancel(); state = 'idle'; ask(t); };
