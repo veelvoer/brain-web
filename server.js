@@ -333,6 +333,21 @@ function send(res, status, body, headers = {}) {
 const sendJson = (res, status, obj, headers = {}) =>
   send(res, status, JSON.stringify(obj), { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers });
 
+// Optional talking robot page (public/robot/). Its "brain" is a separate local service on a unix socket.
+const ROBOT_SOCKET = process.env.ROBOT_SOCKET || '';
+function askRobot(body) {
+  return new Promise((resolve, reject) => {
+    const data = JSON.stringify(body);
+    const r = http.request({ socketPath: ROBOT_SOCKET, method: 'POST', path: '/', headers: { 'Content-Length': Buffer.byteLength(data) }, timeout: 75000 }, (up) => {
+      let out = ''; up.on('data', (d) => { out += d; });
+      up.on('end', () => { try { resolve([up.statusCode, JSON.parse(out)]); } catch (e) { reject(e); } });
+    });
+    r.on('timeout', () => r.destroy(new Error('robot timeout')));
+    r.on('error', reject);
+    r.end(data);
+  });
+}
+
 function readBody(req, max = MAX_BODY) {
   return new Promise((resolve, reject) => {
     let size = 0; const chunks = [];
@@ -346,7 +361,8 @@ function readBody(req, max = MAX_BODY) {
 }
 
 async function serveStatic(req, res, pathname) {
-  let p = pathname === '/' ? '/index.html' : pathname;
+  if (pathname === '/robot') return send(res, 301, '', { Location: '/robot/' });
+  let p = pathname.endsWith('/') ? pathname + 'index.html' : pathname;
   let file = path.normalize(path.join(PUBLIC, decodeURIComponent(p)));
   if (file !== PUBLIC && !file.startsWith(PUBLIC + path.sep)) return send(res, 403, 'Forbidden');
   let st = await fsp.stat(file).catch(() => null);
@@ -355,6 +371,7 @@ async function serveStatic(req, res, pathname) {
   const headers = { 'Content-Type': STATIC[extOf(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache', ETag: etag };
   if (req.headers['if-none-match'] === etag) return send(res, 304, '', headers);
   headers['Content-Length'] = st.size;
+  if (p.startsWith('/robot/')) headers['Permissions-Policy'] = 'camera=(self), microphone=(self), geolocation=()';
   res.writeHead(200, { ...SEC_HEADERS, ...headers });
   if (req.method === 'HEAD') return res.end();
   fs.createReadStream(file).pipe(res);
@@ -444,6 +461,11 @@ async function api(req, res, url) {
   if (route === 'logout' && method === 'POST') return sendJson(res, 200, { ok: true }, { 'Set-Cookie': setCookie('', 0) });
   if (!isAuthed(req)) throw bad('Not signed in', 401);
   if (route === 'me') return sendJson(res, 200, { ok: true });
+  if (route === 'robot' && method === 'POST') {
+    if (!ROBOT_SOCKET) throw bad('The robot is not set up on this server.', 503);
+    const [status, out] = await askRobot(await readBody(req, 8000)).catch(() => { throw bad('The robot brain is not running.', 502); });
+    return sendJson(res, status, out);
+  }
 
   if (route === 'tree') {
     const entries = await walk();
