@@ -4,36 +4,31 @@ const cv = $('c'), g = cv.getContext('2d');
 let state = 'idle';                 // idle | listen | think | talk
 let running = false, paused = false, face = null, faceAt = 0, rec = null;
 const history = [];
-const eye = { x: 0, y: 0, h: 1 }, want = { x: 0, y: 0, h: 1 };
-let blink = 0, nextBlink = 2, nextLook = 1, last = 0;
 const say = (t) => { $('txt').textContent = t; };
-
-function draw(ms) {
-  const t = ms / 1000, dt = Math.min(0.05, t - last); last = t;
-  const d = window.devicePixelRatio || 1, W = innerWidth, H = innerHeight;
-  if (cv.width !== Math.round(W * d) || cv.height !== Math.round(H * d)) { cv.width = Math.round(W * d); cv.height = Math.round(H * d); }
-  g.setTransform(d, 0, 0, d, 0, 0);
-  g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
-  if (t > nextBlink) { blink = 1; nextBlink = t + 2.5 + Math.random() * 4; }
-  blink = Math.max(0, blink - dt * 6);
-  want.h = state === 'listen' ? 1.12 : state === 'think' ? 0.7 : state === 'talk' ? 1 + 0.08 * Math.sin(t * 12) : 1;
-  if (face && performance.now() - faceAt < 800) { want.x = face.x; want.y = face.y; }
-  else if (t > nextLook) { want.x = (Math.random() - 0.5) * 1.2; want.y = (Math.random() - 0.5) * 0.6; nextLook = t + 1.5 + Math.random() * 3; }
-  if (state === 'think') { want.x = 0.5 * Math.sin(t * 2); want.y = -0.6; }
-  for (const k in eye) eye[k] += (want[k] - eye[k]) * Math.min(1, dt * 10);
-  const u = Math.min(W / 100, H / 70);
-  const open = 1 - Math.sin(Math.min(1, blink) * Math.PI);
-  g.fillStyle = state === 'listen' ? '#ffd7bd' : '#dcebf0';
-  for (const s of [-1, 1]) {
-    const w = 17 * u, h = Math.max(2 * u, 30 * u * eye.h * open), r = Math.min(w, h) / 2;
-    const x = W / 2 + s * 22 * u + eye.x * 15 * u - w / 2, y = H / 2 + eye.y * 14 * u - h / 2;
-    g.beginPath(); g.moveTo(x + r, y);
-    g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
-    g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.fill();
-  }
-  requestAnimationFrame(draw);
-}
-requestAnimationFrame(draw);
+let mood = null, moodUntil = 0, idleNext = 4, analyser = null, levels = null, shown = 'idle';
+const face_ = JefFace.create(cv, {
+  tick(f, t) {
+    // where to look: at you when the camera sees you
+    f.look = face && performance.now() - faceAt < 800 ? { lx: face.x * 1.6, ly: face.y * 1.4 } : null;
+    // mouth follows the loudness of the voice
+    let level = 0;
+    if (state === 'talk') {
+      if (playing && analyser) { analyser.getByteTimeDomainData(levels); let sum = 0; for (const v of levels) sum += (v - 128) * (v - 128); level = Math.min(1, Math.sqrt(sum / levels.length) / 28); }
+      else level = Math.abs(Math.sin(t * 11)) * 0.6;
+    }
+    f.talk += (level - f.talk) * 0.5;
+    if (state !== shown) {
+      shown = state;
+      if (state === 'listen') f.set('luistert'); else if (state === 'think') f.set('denken', 'nieuwsgierig'); else if (state === 'talk' && mood) f.set(mood[0], mood[1]);
+      if (state === 'idle') { moodUntil = t + 3; idleNext = t + 6; }
+    }
+    // little moods of its own while nothing happens
+    if (state === 'idle' && t > moodUntil && t > idleNext) {
+      const calm = ['neutraal', 'blij', 'nieuwsgierig', 'denken', 'knipoog', 'saai', 'verlegen', 'trots', 'ondeugend', 'cool', 'schattig', 'opgelucht'];
+      f.set(paused ? 'slaperig' : calm[Math.floor(Math.random() * calm.length)]); idleNext = t + 4 + Math.random() * 6;
+    }
+  },
+});
 
 // ---------- eyes follow your face (runs on the phone, no picture leaves it) ----------
 async function follow() {
@@ -87,7 +82,7 @@ async function speak(text, audio) {
     try {
       await actx.resume();
       const buf = await actx.decodeAudioData(Uint8Array.from(atob(audio), (c) => c.charCodeAt(0)).buffer);
-      playing = actx.createBufferSource(); playing.buffer = buf; playing.connect(actx.destination);
+      playing = actx.createBufferSource(); playing.buffer = buf; analyser = actx.createAnalyser(); analyser.fftSize = 512; levels = new Uint8Array(analyser.fftSize); playing.connect(analyser); analyser.connect(actx.destination);
       playing.onended = next; guard = setTimeout(next, buf.duration * 1000 + 1500); playing.start();
       return;
     } catch (_) { /* fall back to the phone voice */ }
@@ -111,6 +106,7 @@ async function ask(text) {
     const j = await r.json();
     if (!r.ok) return speak(j.error || 'Er ging iets mis.');
     history.push({ me: true, t: text }, { me: false, t: j.answer });
+    mood = j.mood && j.mood.length ? j.mood : ['blij'];
     speak(j.answer, j.audio);
   } catch (_) { speak('Ik kan de server niet bereiken.'); }
 }

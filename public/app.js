@@ -229,7 +229,6 @@
             <a class="nav-item" href="#/inbox" data-nav="inbox">${I('inbox')}<span>Inbox</span><span class="badge" data-badge hidden></span></a>
             <a class="nav-item" href="#/graph" data-nav="graph">${I('network')}<span>Graph</span></a>
             <a class="nav-item" href="#/connect" data-nav="connect">${I('plug')}<span>AI access</span></a>
-            <a class="nav-item" href="/robot/">${I('bot')}<span>Jef</span></a>
           </div>
         </aside>
         <main class="main" id="main"></main>
@@ -240,7 +239,6 @@
           <button data-act="palette">${I('search')}<span>Search</span></button>
           <a href="#/graph" data-nav="graph">${I('network')}<span>Graph</span></a>
           <a href="#/inbox" data-nav="inbox">${I('inbox')}<span>Inbox</span><span class="badge" data-badge hidden></span></a>
-          <a href="/robot/">${I('bot')}<span>Jef</span></a>
         </nav>
       </div>`;
   }
@@ -547,6 +545,13 @@
     const top = !d.p.includes('/');
     return `<a class="card ${top ? 'area' : 'folder-card'}${img ? ' has-cover' : ''}" data-area="${areaKey(d.p)}" href="${dirHash(d.p)}">${img ? `<span class="cover"><img src="${rawUrl(img.p)}" alt="" loading="lazy" decoding="async"></span>` : ''}<span class="card-body">${top ? `<span class="card-num">${esc(areaKey(d.p) || '')}</span>` : ''}<span class="card-title">${esc(top ? pretty(d.name || basename(d.p)) : basename(d.p))}</span><span class="card-sub">${cnt} note${cnt === 1 ? '' : 's'}${cap ? ` · <b>${cap} to review</b>` : ''}</span><span class="card-foot">${latest ? `Updated ${ago(latest.m)}` : 'Empty'}</span></span></a>`;
   };
+  // The small living face on the home page that opens Jef.
+  function jefButton(canvas) {
+    if (!canvas || !window.JefFace) return;
+    const calm = ['blij', 'knipoog', 'nieuwsgierig', 'ondeugend', 'cool', 'schattig', 'trots', 'denken', 'verrast'];
+    let next = 3;
+    JefFace.create(canvas, { tick(f, t) { if (t > next) { f.set(calm[Math.floor(Math.random() * calm.length)]); next = t + 3 + Math.random() * 4; } } });
+  }
   function viewHome() {
     const main = $('#main');
     const notes = realNotes();
@@ -558,7 +563,7 @@
       .filter((t) => t.img).sort((a, b) => b.m - a.m).slice(0, 8);
     main.innerHTML = topbar(`<div class="crumbs"><strong>Home</strong></div><div class="spacer"></div><button class="icon-btn" data-act="new-note" aria-label="New note" title="New note">${I('file-plus')}</button>`) + `
       <div class="scroll"><div class="page wide">
-        <header class="hero"><h1>Your brain</h1><p class="muted">${notes.length} notes in ${areas.length} areas</p><div class="home-google" data-google></div></header>
+        <header class="hero"><div class="hero-row"><div><h1>Your brain</h1><p class="muted">${notes.length} notes in ${areas.length} areas</p></div><a class="jef" href="/robot/" aria-label="Talk to Jef" title="Talk to Jef"><canvas data-jef></canvas></a></div><div class="home-google" data-google></div></header>
         <button class="home-search" data-act="palette">${I('search')}<span>Search all notes…</span><kbd>Ctrl K</kbd></button>
         ${visited.length ? `<section><h2>Continue</h2><div class="hscroll">${visited.map((n) => `<a class="chip-card" data-area="${areaKey(n.p)}" href="${noteHash(n.p)}"><span class="chip-card-t">${esc(titleOf(n.p))}</span><span class="chip-card-s">${esc(prettyPath(dirname(n.p)) || 'Top level')}</span></a>`).join('')}</div></section>` : ''}
         <section><h2>Areas</h2><div class="cards">${areas.map((d) => folderCard(d, { cover: false })).join('')}</div></section>
@@ -567,6 +572,7 @@
       </div></div>`;
     document.title = 'Brain';
     renderGoogle();
+    jefButton($('[data-jef]'));
   }
 
   /* ---------- breadcrumbs ---------- */
