@@ -8,3 +8,6 @@ button{font:inherit;color:#dde3e8;background:#1b1d21;border:1px solid #3a3d44;bo
 button:active{background:#2a2d33}
 #txt{position:fixed;left:16px;right:16px;bottom:24px;margin:0;text-align:center;color:#9aa3ab;pointer-events:none}
 #txt a{color:#ffb48a;pointer-events:auto}
+
+#lamp { font-size: 1rem; background: transparent; color: #8aa; border: 1px solid #355; }
+#lamp[hidden] { display: none; }

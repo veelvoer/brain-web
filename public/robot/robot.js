@@ -19,16 +19,24 @@ const face_ = JefFace.create(cv, {
     f.talk += (level - f.talk) * 0.5;
     if (state !== shown) {
       shown = state;
-      if (state === 'listen') f.set('luistert'); else if (state === 'think') f.set('denken', 'nieuwsgierig'); else if (state === 'talk' && mood) f.set(mood[0], mood[1]);
+      if (state === 'listen') JefBody.play(['luistert']); else if (state === 'think') JefBody.play(['denken']);
+      if (state === 'listen') f.set('luistert'); else if (state === 'think') f.set('denken', 'nieuwsgierig'); else if (state === 'talk' && mood) { const faces = mood.filter((m) => !JefBody.names.includes(m)); f.set(faces[0] || 'blij', faces[1]); JefBody.play(mood); }
       if (state === 'idle') { moodUntil = t + 3; idleNext = t + 6; }
     }
     // little moods of its own while nothing happens
     if (state === 'idle' && t > moodUntil && t > idleNext) {
       const calm = ['neutraal', 'blij', 'nieuwsgierig', 'denken', 'knipoog', 'saai', 'verlegen', 'trots', 'ondeugend', 'cool', 'schattig', 'opgelucht'];
-      f.set(paused ? 'slaperig' : calm[Math.floor(Math.random() * calm.length)]); idleNext = t + 4 + Math.random() * 6;
+      const m = paused ? 'slaperig' : calm[Math.floor(Math.random() * calm.length)]; f.set(m); JefBody.play([m]); idleNext = t + 4 + Math.random() * 6;
     }
   },
 });
+
+// ---------- body: the lamp moves along, when connected ----------
+setInterval(() => JefBody.step(face && performance.now() - faceAt < 800 ? face : null), 120);
+if (navigator.bluetooth) {
+  $('lamp').hidden = false;
+  $('lamp').onclick = () => JefBody.connect().then(() => { $('lamp').textContent = 'Lamp verbonden'; }, () => { $('lamp').textContent = 'Niet gelukt, probeer opnieuw'; });
+}
 
 // ---------- eyes follow your face (runs on the phone, no picture leaves it) ----------
 async function follow() {
