@@ -117,7 +117,8 @@ async function ask(text) {
 
 $('go').onclick = () => {
   running = true;
-  const AC = window.AudioContext || window.webkitAudioContext; if (AC) { actx = actx || new AC(); actx.resume(); }   // must happen on the tap $('start').hidden = true; 
+  const AC = window.AudioContext || window.webkitAudioContext; if (AC) { actx = actx || new AC(); actx.resume(); }   // must happen on the tap
+  $('start').hidden = true; 
   if (navigator.wakeLock) { const wake = () => navigator.wakeLock.request('screen').catch(() => {}); wake(); document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && wake()); }
   start();
 };
