@@ -333,7 +333,7 @@ mark { background: none; color: inherit; font-weight: 700; text-decoration: unde
   #ta { padding: var(--s4) var(--s5); }
   .panel { top: auto; left: 0; right: 0; width: auto; max-height: 72dvh; height: auto; border-radius: 18px 18px 0 0; transform: translateY(100%); padding-bottom: calc(var(--s5) + env(safe-area-inset-bottom)); }
   [data-overlay="panel"] .panel { transform: none; }
-  .tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: grid; grid-template-columns: repeat(5, 1fr); align-items: center; padding: var(--s2) var(--s3) calc(var(--s2) + env(safe-area-inset-bottom)); background: var(--card); }
+  .tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: grid; grid-template-columns: repeat(6, 1fr); align-items: center; padding: var(--s2) var(--s3) calc(var(--s2) + env(safe-area-inset-bottom)); background: var(--card); }
   [data-edit="true"] .tabbar { display: none; }
   .tabbar a, .tabbar button { position: relative; display: grid; justify-items: center; gap: 2px; padding: var(--s2) 0; border-radius: var(--r-pill); color: var(--muted); font-size: var(--fs-1); font-weight: 500; text-decoration: none; text-align: center; min-height: 48px; align-content: center; }
   .tabbar a.on { color: var(--text); background: var(--tint); font-weight: 600; }

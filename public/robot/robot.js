@@ -115,8 +115,16 @@ async function ask(text) {
   } catch (_) { speak('Ik kan de server niet bereiken.'); }
 }
 
+// Real full screen needs a tap, so it happens on Start (and again on the next tap if you left it).
+function fullscreen() {
+  const el = document.documentElement;
+  if (!el.requestFullscreen || document.fullscreenElement) return false;
+  el.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+  return true;
+}
 $('go').onclick = () => {
   running = true;
+  fullscreen();
   const AC = window.AudioContext || window.webkitAudioContext; if (AC) { actx = actx || new AC(); actx.resume(); }   // must happen on the tap
   $('start').hidden = true; 
   if (navigator.wakeLock) { const wake = () => navigator.wakeLock.request('screen').catch(() => {}); wake(); document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && wake()); }
@@ -136,7 +144,7 @@ async function start() {
   greet(SR ? 'Hallo! Zeg maar iets.' : 'Hallo! Deze browser verstaat geen spraak. Open mij in Chrome.');
 }
 cv.addEventListener('click', () => {
-  if (!running) return;
+  if (!running || fullscreen()) return;
   if (state === 'talk') { hush(); state = 'idle'; paused = false; return void setTimeout(listen, 200); }
   paused = !paused;
   if (paused && rec) rec.abort();

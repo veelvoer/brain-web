@@ -229,6 +229,7 @@
             <a class="nav-item" href="#/inbox" data-nav="inbox">${I('inbox')}<span>Inbox</span><span class="badge" data-badge hidden></span></a>
             <a class="nav-item" href="#/graph" data-nav="graph">${I('network')}<span>Graph</span></a>
             <a class="nav-item" href="#/connect" data-nav="connect">${I('plug')}<span>AI access</span></a>
+            <a class="nav-item" href="/robot/">${I('bot')}<span>Jef</span></a>
           </div>
         </aside>
         <main class="main" id="main"></main>
@@ -239,6 +240,7 @@
           <button data-act="palette">${I('search')}<span>Search</span></button>
           <a href="#/graph" data-nav="graph">${I('network')}<span>Graph</span></a>
           <a href="#/inbox" data-nav="inbox">${I('inbox')}<span>Inbox</span><span class="badge" data-badge hidden></span></a>
+          <a href="/robot/">${I('bot')}<span>Jef</span></a>
         </nav>
       </div>`;
   }
