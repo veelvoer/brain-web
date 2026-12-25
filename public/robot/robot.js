@@ -76,7 +76,7 @@ function hush() {
 // Plays the server's voice; without it the phone's own voice.
 async function speak(text, audio) {
   say(text); state = 'talk'; hush();
-  let done = false, guard = 0;
+  let done = false, guard = 0, why = audio ? (actx ? '' : 'geen audio-uitgang') : 'geen geluid van de server';
   const next = () => { if (done) return; done = true; clearTimeout(guard); playing = null; state = 'idle'; setTimeout(listen, 300); };
   if (audio && actx) {
     try {
@@ -85,8 +85,9 @@ async function speak(text, audio) {
       playing = actx.createBufferSource(); playing.buffer = buf; analyser = actx.createAnalyser(); analyser.fftSize = 512; levels = new Uint8Array(analyser.fftSize); playing.connect(analyser); analyser.connect(actx.destination);
       playing.onended = next; guard = setTimeout(next, buf.duration * 1000 + 1500); playing.start();
       return;
-    } catch (_) { /* fall back to the phone voice */ }
+    } catch (e) { why = 'afspelen mislukt: ' + e.name; }
   }
+  say(text + ' (gsm-stem: ' + why + ')');   // never switch voices silently
   guard = setTimeout(next, 4000 + text.length * 110);   // some phones never fire "end"
   const u = new SpeechSynthesisUtterance(text); u.lang = 'nl-BE'; u.onend = next; u.onerror = next;
   speechSynthesis.speak(u);
