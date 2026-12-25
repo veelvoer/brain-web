@@ -26,18 +26,25 @@ window.JefBody = (() => {
   }
   // moods: names from the answer; they play one after the other.
   function play(moods) { queue = (moods || []).flatMap((m) => G[m] || []); until = 0; }
-  let cur = null;
+  let cur = null, at = [0, 0];
+  // How long the servos need for a move (firmware limits: speed and acceleration), so no gesture gets cut off.
+  const travel = (d, v, a) => 1000 * (d < v * v / a ? 2 * Math.sqrt(d / a) : d / v + v / a);
   // Called often. face = {x, y} in -1..1 (or null); the camera sits on the head, so following is a small correction each step.
   function step(face, now = performance.now()) {
     if (now >= until) {
       cur = queue.shift() || null;
-      if (cur) until = now + cur[2];
+      if (cur) {
+        const to = [clamp(base.h + cur[0], 60), clamp(base.k + cur[1], 30)];
+        until = now + Math.max(cur[2], travel(Math.abs(to[0] - at[0]), 90, 180) + 60, travel(Math.abs(to[1] - at[1]), 60, 120) + 60);
+        at = to;
+      }
       else if (face) {
         if (Math.abs(face.x) > 0.15) base.h = clamp(base.h + face.x * 2.5, 60);
         if (Math.abs(face.y) > 0.15) base.k = clamp(base.k - face.y * 1.8, 30);
       }
     }
     const h = Math.round(clamp(base.h + (cur ? cur[0] : 0), 60)), k = Math.round(clamp(base.k + (cur ? cur[1] : 0), 30)), line = `B${h} ${k}`;
+    if (!cur) at = [h, k];
     if (!cmd || busy || line === last) return line;
     busy = true;
     cmd.writeValueWithResponse(new TextEncoder().encode(line)).then(() => { last = line; }, () => {}).finally(() => { busy = false; });
