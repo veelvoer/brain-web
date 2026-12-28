@@ -38,7 +38,7 @@ const needStore = () => { if (!store) throw bad('AI access is not set up on this
 
 const VID = { mp4: 'video/mp4', webm: 'video/webm', m4v: 'video/mp4', mov: 'video/quicktime' };
 const IMG = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', bmp: 'image/bmp' };
-const STATIC = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', json: 'application/json; charset=utf-8', webmanifest: 'application/manifest+json', svg: 'image/svg+xml', png: 'image/png', ico: 'image/x-icon' };
+const STATIC = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', json: 'application/json; charset=utf-8', webmanifest: 'application/manifest+json', svg: 'image/svg+xml', png: 'image/png', ico: 'image/x-icon', wasm: 'application/wasm' };
 
 class HttpError extends Error { constructor(status, msg, extra) { super(msg); this.status = status; this.extra = extra; } }
 const bad = (msg, status = 400, extra) => new HttpError(status, msg, extra);
@@ -395,6 +395,7 @@ async function serveStatic(req, res, pathname) {
   const etag = `W/"${st.size}-${Math.floor(st.mtimeMs)}"`;
   const headers = { 'Content-Type': STATIC[extOf(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache', ETag: etag };
   if (p.startsWith('/robot/')) headers['Permissions-Policy'] = 'camera=(self), microphone=(self), geolocation=()';
+  if (p === '/robot/wekwoord/wake-worker.js') headers['Content-Security-Policy'] = "default-src 'none'; connect-src 'self'; script-src 'self' 'wasm-unsafe-eval'";   // only this worker may run WebAssembly
   if (req.headers['if-none-match'] === etag) return send(res, 304, '', headers);
   headers['Content-Length'] = st.size;
   res.writeHead(200, { ...SEC_HEADERS, ...headers });

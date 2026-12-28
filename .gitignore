@@ -4,3 +4,6 @@ node_modules/
 state/
 *.log
 .DS_Store
+
+# 27 MB, made by deploy/wekwoord-model.py
+public/robot/wekwoord/model.tar.gz

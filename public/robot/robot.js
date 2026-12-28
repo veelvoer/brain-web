@@ -168,7 +168,7 @@ async function track() {
     dets = pico.cluster_detections(memory(dets), 0.2).filter((q) => q[3] > 40).sort((a, b) => b[2] - a[2]);
     // the camera image is not mirrored, so flip x: the eyes move towards where you are
     if (dets.length) { const [r, col] = dets[0]; face = { x: -(col / W - 0.5) * 2, y: (r / H - 0.5) * 2 }; faceAt = performance.now(); }
-    setTimeout(tick, JefUnlock.busy ? 600 : 120);   // the recognising needs the phone's speed
+    setTimeout(tick, JefUnlock.busy || JefSleep.on ? 600 : 120);   // the recognising needs the phone's speed
   };
   tick();
 }
