@@ -9,10 +9,27 @@ window.JefNfc = (() => {
   let reader = null, making = 0, last = 0, tell = (t) => {};
   const note = (t, moods) => { $('nmsg').textContent = t; if (!$('npaneel').hidden) return; tell(t, moods || ['blij']); };
 
+  // what it is doing right now, always on screen (not spoken)
+  let clock = 0;
+  function step(text, keepMs) {
+    clearInterval(clock); clearTimeout(clock);
+    $('nstap').hidden = !text; $('nstap').textContent = text;
+    if (keepMs) clock = setTimeout(() => step(''), keepMs);
+  }
+  function countdown() {
+    const show = () => {
+      const s = Math.ceil((making - performance.now()) / 1000);
+      if (!making) return;
+      if (s <= 0) { making = 0; return step('Gestopt: geen kaart gezien.', 8000); }
+      $('nstap').textContent = `3/4 Wachten op je kaart… nog ${s} s`;
+    };
+    step('3/4 Wachten op je kaart…'); show(); clock = setInterval(show, 500);
+  }
+
   async function scan() {
     if (reader) return;
     const r = new NDEFReader();
-    r.onreading = read; r.onreadingerror = () => { if (making) note('Deze kaart kan ik niet lezen. Probeer een andere (NTAG werkt het best).', ['verward']); };
+    r.onreading = read; r.onreadingerror = () => { if (making) step('Kaart gezien, maar niet leesbaar.'); if (making) note('Deze kaart kan ik niet lezen. Probeer een andere (NTAG werkt het best).', ['verward']); };
     reader = r;
     try { await r.scan(); } catch (e) { reader = null; throw e; }
   }
@@ -20,12 +37,14 @@ window.JefNfc = (() => {
     if (making) {
       const until = making; making = 0;
       if (performance.now() > until) return;
+      step('4/4 Kaart gezien, ik schrijf… hou ze stil');
       const token = 'JEF:' + [...crypto.getRandomValues(new Uint8Array(16))].map((v) => v.toString(16).padStart(2, '0')).join('');
       try {
         await reader.write({ records: [{ recordType: 'text', data: token }] });
         saved.cards = [...saved.cards, await hash(token)].slice(-5); keep(); last = performance.now();
+        step('Klaar: kaart geschreven en opgeslagen.', 8000);
         note('Gelukt, je kaart is klaar! Haal ze weg en hou ze er opnieuw tegen om ze te gebruiken.', ['heelblij']);
-      } catch (e) { note('Schrijven is niet gelukt. Vraag het opnieuw en hou de kaart stil.', ['verdrietig']); }
+      } catch (e) { step('Schrijven mislukt: ' + (e.name || 'fout'), 15000); note('Schrijven is niet gelukt. Vraag het opnieuw en hou de kaart stil.', ['verdrietig']); }
       return show();
     }
     if (performance.now() - last < 4000) return;
@@ -44,12 +63,15 @@ window.JefNfc = (() => {
     try {
       if (!saved.code) { $('npaneel').hidden = false; show(); return note('Tik eerst je koppelcode in.'); }
       if (!JefBody.connected) return note('Verbind eerst mijn lamp, en vraag het dan opnieuw.', ['verlegen']);
+      step('1/4 NFC aanzetten…');
       await scan();
+      step('2/4 Controleren of je pc open is…');
       const a = await JefUnlock.ask();
+      if (a !== 'open') step(a === null ? 'Gestopt: je pc antwoordt niet.' : `Gestopt: je pc zegt "${a}".`, 15000);
       if (a !== 'open') return note(a === 'geen' ? 'Je pc is nog niet gekoppeld. Voer daar jef-nfc koppel-gezicht uit.' : 'Ik maak alleen een kaart als je pc aanstaat en open is.', ['teleurgesteld']);
-      making = performance.now() + 60000;
+      making = performance.now() + 60000; countdown();
       note('Hou de kaart maar tegen mijn achterkant, en hou ze stil.', ['nieuwsgierig']);
-    } catch (e) { note('NFC start niet. Zet NFC aan op de gsm en geef toestemming.', ['verward']); }
+    } catch (e) { step('NFC mislukt: ' + (e.name || 'fout'), 15000); note('NFC start niet. Zet NFC aan op de gsm en geef toestemming.', ['verward']); }
   }
   function show() {
     $('ncodebox').hidden = !!saved.code; $('nmaak').hidden = !saved.code; $('nweg').hidden = !saved.code;
@@ -60,7 +82,7 @@ window.JefNfc = (() => {
     tell = say;
     $('nfc').hidden = false; show();
     $('nfc').onclick = () => { $('npaneel').hidden = false; $('nmsg').textContent = saved.cards.length ? 'Kaarten: ' + saved.cards.length : 'Nog geen kaart.'; show(); scan().catch(() => note('Zet NFC aan op de gsm en geef toestemming.')); };
-    $('ndicht').onclick = () => { making = 0; $('npaneel').hidden = true; };
+    $('ndicht').onclick = () => { making = 0; step(''); $('npaneel').hidden = true; };
     $('nbewaar').onclick = () => {
       const c = $('ncode').value.toUpperCase().replace(/[^0-9A-Z]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1');
       if (!/^[0-9A-HJKMNP-TV-Z]{16}$/.test(c)) return note('Die code klopt niet. Ze heeft 16 tekens.');
