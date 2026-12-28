@@ -11,3 +11,9 @@ button:active{background:#2a2d33}
 
 #lamp { font-size: 1rem; background: transparent; color: #8aa; border: 1px solid #355; }
 #lamp[hidden] { display: none; }
+#lampnu { position: fixed; left: 50%; bottom: 88px; transform: translateX(-50%); white-space: nowrap; }
+#lampnu[hidden] { display: none; }
+#cam { position: fixed; top: calc(12px + env(safe-area-inset-top)); right: calc(12px + env(safe-area-inset-right)); font-size: 14px; padding: 8px 16px; color: #8aa; background: transparent; border-color: #355; }
+#cam[hidden] { display: none; }
+#cam.on { color: #fff; background: #7a1616; border-color: #ff5a4a; }
+#cam.on::before { content: '\25CF'; color: #ff5a4a; margin-right: 8px; }

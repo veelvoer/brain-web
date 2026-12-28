@@ -35,19 +35,58 @@ const face_ = JefFace.create(cv, {
 setInterval(() => JefBody.step(face && performance.now() - faceAt < 800 ? face : null), 120);
 if (navigator.bluetooth) {
   $('lamp').hidden = false;
+  $('lampnu').onclick = () => {
+    $('lampnu').textContent = 'Verbinden…';
+    JefBody.connect().then(() => { $('lampnu').hidden = true; if (performance.now() < cardWanted) cardStart(); }, () => { $('lampnu').textContent = 'Niet gelukt, probeer opnieuw'; });
+  };
   $('lamp').onclick = () => JefBody.connect().then(() => { $('lamp').textContent = 'Lamp verbonden'; }, () => { $('lamp').textContent = 'Niet gelukt, probeer opnieuw'; });
 }
+
+// ---------- making an NFC card: the lamp does the work, the page only passes messages on and talks ----------
+// Lamp: "W" = make a card, "W0" = stop. It answers "NFC wacht", "NFC klaar", "NFC fout <reason>", "NFC timeout"; "NFC kaart" = a card was tapped.
+const CARD_HOLD = 'Hou de kaart er maar tegen, en hou ze stil.', CARD_DONE = 'Gelukt, je kaart is klaar! Hou ze er nog eens tegen om ze te gebruiken.';
+let card = null, cardTimer = 0, cardWanted = 0;   // card: null | 'start' | 'wacht'
+function cardWatch(ms, text) { clearTimeout(cardTimer); cardTimer = setTimeout(() => cardStop(text, ['verward'], true), ms); }
+function cardStop(text, moods, tell) {
+  card = null; clearTimeout(cardTimer); JefBody.hold(false);
+  if (tell) JefBody.send('W0').catch(() => {});
+  if (text) notice(text, moods);
+}
+function cardStart() {
+  if (card) return;
+  cardWanted = 0;
+  if (!navigator.bluetooth) return notice('Deze browser heeft geen Bluetooth. Open mij in Chrome, dan kan ik een kaart maken.', ['teleurgesteld']);
+  if (!JefBody.connected) {
+    cardWanted = performance.now() + 120000; $('lampnu').textContent = 'Verbind mijn lamp'; $('lampnu').hidden = false;
+    return notice('Ik ben nog niet verbonden met mijn lamp. Tik op de knop onderaan, dan maak ik daarna je kaart.', ['verlegen']);
+  }
+  card = 'start'; JefBody.hold(true); voice(CARD_HOLD); voice(CARD_DONE);   // fetched now, so he reacts at once
+  cardWatch(10000, 'Mijn kaartlezer antwoordt niet. Er is geen kaart gemaakt.');
+  JefBody.send('W').catch(() => { if (card) cardStop('Ik kan mijn lamp niet bereiken. Er is geen kaart gemaakt.', ['verdrietig']); });
+}
+JefBody.onEvent = (line) => {
+  if (line === 'WEG') { if (card) cardStop('Ik ben de verbinding met mijn lamp kwijt. Probeer het zo nog eens.', ['geschokt']); return; }
+  const m = /^NFC (wacht|klaar|fout|timeout|kaart)\b ?(.*)$/.exec(line);
+  if (!m) return;
+  if (m[1] === 'kaart') { if (!card && (state === 'idle' || state === 'listen')) { face_.set('knipoog'); say('Kaart gezien'); } return; }   // the lamp handles the tap itself
+  if (!card) return;
+  if (m[1] === 'wacht') { if (card === 'start') { card = 'wacht'; cardWatch(120000, 'Ik heb geen kaart gezien. Vraag het gerust opnieuw.'); notice(CARD_HOLD, ['nieuwsgierig']); } }
+  else if (m[1] === 'klaar') cardStop(CARD_DONE, ['heelblij']);
+  else if (m[1] === 'timeout') cardStop('Ik heb geen kaart gezien. Vraag het gerust opnieuw.', ['teleurgesteld']);
+  else { const why = m[2].replace(/[^\p{L}\p{N} ,.-]/gu, ' ').trim().slice(0, 60); cardStop('De kaart maken is niet gelukt' + (why ? ': ' + why : '') + '. Vraag het gerust opnieuw.', ['verdrietig']); }
+};
 
 // ---------- eyes follow your face (runs on the phone, no picture leaves it) ----------
 async function follow() {
   const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 320, height: 240 }, audio: false });
   const video = document.createElement('video'); video.muted = true; video.playsInline = true; video.srcObject = stream; await video.play();
+  if (window.RTCPeerConnection) JefCam.create($('cam'), stream);
   const bytes = new Int8Array(await (await fetch('facefinder')).arrayBuffer());
   const classify = pico.unpack_cascade(bytes);
   const c = document.createElement('canvas'), x = c.getContext('2d', { willReadFrequently: true });
   const memory = pico.instantiate_detection_memory(5);   // adds up the last frames: steadier, fewer misses
   const tick = () => {
-    const W = 240, H = Math.round(240 * (video.videoHeight || 3) / (video.videoWidth || 4));
+    const vw = video.videoWidth || 4, vh = video.videoHeight || 3, W = Math.max(240, Math.round(180 * vw / vh)), H = Math.round(W * vh / vw);   // wide webcam picture: keep your face as large as before
     c.width = W; c.height = H; x.drawImage(video, 0, 0, W, H);
     const rgba = x.getImageData(0, 0, W, H).data, gray = new Uint8Array(W * H);
     for (let i = 0; i < W * H; i++) gray[i] = (2 * rgba[4 * i] + 7 * rgba[4 * i + 1] + rgba[4 * i + 2]) / 10;
@@ -71,38 +110,59 @@ function listen() {
     if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { paused = true; say('Microfoon geweigerd. Sta hem toe bij de site-instellingen en herlaad.'); }
     else if (e.error === 'network') { paused = true; say('Spraakherkenning heeft geen verbinding. Tik om opnieuw te proberen.'); }
   };
-  rec.onend = () => { rec = null; state = 'idle'; if (heard) ask(heard); else setTimeout(listen, 400); };
+  rec.onend = () => { rec = null; state = 'idle';
+    if (card && heard) { if (/\b(stop|stoppen|annuleer|annuleren|laat maar|niet meer)\b/i.test(heard)) return cardStop('Oké, ik stop ermee.', ['neutraal'], true); heard = ''; }   // busy with a card: only stop counts
+    if (heard) ask(heard); else setTimeout(listen, 400); };
   state = 'listen';
   try { rec.start(); } catch (_) { state = 'idle'; }
 }
 let actx = null, playing = null;
 const api = (body) => fetch('/api/robot', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'brain' }, body: JSON.stringify(body) });
+let talkId = 0, afterTalk = null;
 function hush() {
+  talkId++;   // whatever was still speaking no longer counts
   speechSynthesis.cancel();
   if (playing) { playing.onended = null; try { playing.stop(); } catch (_) {} playing = null; }
 }
 // Plays the server's voice; without it the phone's own voice.
 async function speak(text, audio) {
   say(text); state = 'talk'; hush();
+  const id = talkId;
   let done = false, guard = 0, why = audio ? (actx ? '' : 'geen audio-uitgang') : 'geen geluid van de server';
-  const next = () => { if (done) return; done = true; clearTimeout(guard); playing = null; state = 'idle'; setTimeout(listen, 300); };
+  const next = () => { if (done) return; done = true; clearTimeout(guard); if (id !== talkId) return; playing = null; state = 'idle'; talked(); };
   if (audio && actx) {
     try {
       await actx.resume();
       const buf = await actx.decodeAudioData(Uint8Array.from(atob(audio), (c) => c.charCodeAt(0)).buffer);
+      if (id !== talkId) return;
       playing = actx.createBufferSource(); playing.buffer = buf; analyser = actx.createAnalyser(); analyser.fftSize = 512; levels = new Uint8Array(analyser.fftSize); playing.connect(analyser); analyser.connect(actx.destination);
       playing.onended = next; guard = setTimeout(next, buf.duration * 1000 + 1500); playing.start();
       return;
     } catch (e) { why = 'afspelen mislukt: ' + e.name; }
+    if (id !== talkId) return;
   }
   say(text + ' (gsm-stem: ' + why + ')');   // never switch voices silently
   guard = setTimeout(next, 4000 + text.length * 110);   // some phones never fire "end"
   const u = new SpeechSynthesisUtterance(text); u.lang = 'nl-BE'; u.onend = next; u.onerror = next;
   speechSynthesis.speak(u);
 }
-async function greet(text) {
-  let audio = null;
-  try { audio = (await (await api({ say: text })).json()).audio; } catch (_) {}
+function talked() { const f = afterTalk; afterTalk = null; if (f) f(); else setTimeout(listen, 300); }
+const voices = new Map();   // fixed sentences are fetched once
+function voice(text) {
+  if (!voices.has(text)) voices.set(text, api({ say: text }).then((r) => r.json()).then((j) => j.audio || null).catch(() => null).then((a) => { if (!a) voices.delete(text); return a; }));
+  return voices.get(text);
+}
+async function greet(text) { speak(text, await voice(text)); }
+// He speaks up by himself (news from the lamp); newer news replaces older.
+let noticeId = 0;
+async function notice(text, moods) {
+  const id = ++noticeId, last = history[history.length - 1];
+  if (last && !last.me && text !== CARD_HOLD) last.t += ` (Lampmelding: ${text})`;   // so he knows how it ended
+  if (rec) { rec.onend = null; rec.abort(); rec = null; }
+  hush(); state = 'talk'; say(text);
+  const audio = await voice(text);
+  if (id !== noticeId) return;
+  mood = moods; shown = '';
   speak(text, audio);
 }
 async function ask(text) {
@@ -110,12 +170,13 @@ async function ask(text) {
   if (rec) { rec.onend = null; rec.abort(); rec = null; }
   state = 'think'; say('Jij: ' + text);
   try {
-    const r = await api({ text, history });
+    const r = await api({ text, history: history.slice(-10).map((m) => ({ me: m.me, t: m.t.slice(0, 500) })) });
     if (r.status === 401) { state = 'idle'; paused = true; $('txt').textContent = 'Eerst inloggen: '; const a = document.createElement('a'); a.href = '/'; a.textContent = 'open je brain'; $('txt').append(a); return; }
     const j = await r.json();
     if (!r.ok) return speak(j.error || 'Er ging iets mis.');
-    history.push({ me: true, t: text }, { me: false, t: j.answer });
+    history.push({ me: true, t: text }, { me: false, t: (j.nfc ? '[enthousiast] [nfc-maak] ' : '') + j.answer });   // keep the tag, or he forgets it the next time
     mood = j.mood && j.mood.length ? j.mood : ['blij'];
+    if (j.nfc) afterTalk = cardStart;   // first finish the sentence
     speak(j.answer, j.audio);
   } catch (_) { speak('Ik kan de server niet bereiken.'); }
 }
@@ -150,9 +211,10 @@ async function start() {
 }
 cv.addEventListener('click', () => {
   if (!running || fullscreen()) return;
-  if (state === 'talk') { hush(); state = 'idle'; paused = false; return void setTimeout(listen, 200); }
+  if (state === 'talk') { hush(); noticeId++; state = 'idle'; paused = false; return void talked(); }
   paused = !paused;
   if (paused && rec) rec.abort();
+  if (paused && card) cardStop('', null, true);
   say(paused ? 'Gepauzeerd. Tik om verder te gaan.' : '');
   if (!paused) listen();
 });

@@ -1,7 +1,7 @@
 'use strict';
 // Jef's body: turns his mood into movement and follows your face, over Bluetooth to the lamp (firmware codes "B pan tilt").
 window.JefBody = (() => {
-  const SERVICE = '7a1e0001-5b0c-4d53-9c1e-3f0b5a7c1000', CMD = '7a1e0002-5b0c-4d53-9c1e-3f0b5a7c1000';
+  const SERVICE = '7a1e0001-5b0c-4d53-9c1e-3f0b5a7c1000', CMD = '7a1e0002-5b0c-4d53-9c1e-3f0b5a7c1000', EVT = '7a1e0003-5b0c-4d53-9c1e-3f0b5a7c1000';
   // Each gesture is a list of [pan, tilt, milliseconds], relative to where he is looking. + pan = right, + tilt = up.
   const ja = [[0, -12, 220], [0, 8, 220], [0, -12, 220], [0, 0, 250]], nee = [[-18, 0, 240], [18, 0, 320], [-14, 0, 300], [0, 0, 250]];
   const G = {
@@ -17,13 +17,30 @@ window.JefBody = (() => {
   };
   const names = ['ja', 'nee', 'links', 'rechts', 'omhoog', 'omlaag', 'dans'];   // movement only, no face
   const clamp = (v, m) => Math.max(-m, Math.min(m, v));
-  let cmd = null, busy = false, last = '', base = { h: 0, k: 0 }, queue = [], until = 0;
+  let cmd = null, onEvent = () => {}, held = false, busy = false, last = '', base = { h: 0, k: 0 }, queue = [], until = 0;
   async function connect() {
     const dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [SERVICE] }] });
-    const join = async () => { cmd = await (await (await dev.gatt.connect()).getPrimaryService(SERVICE)).getCharacteristic(CMD); last = ''; };
-    dev.addEventListener('gattserverdisconnected', () => { cmd = null; setTimeout(() => join().catch(() => {}), 1500); });
+    const join = async () => {
+      const service = await (await dev.gatt.connect()).getPrimaryService(SERVICE), c = await service.getCharacteristic(CMD);
+      try {   // messages from the lamp; without them he can still move
+        const evt = await service.getCharacteristic(EVT);
+        evt.oncharacteristicvaluechanged = (e) => onEvent(new TextDecoder().decode(e.target.value).trim());
+        await evt.startNotifications();
+      } catch (_) {}
+      last = ''; cmd = c;
+    };
+    dev.addEventListener('gattserverdisconnected', () => { cmd = null; onEvent('WEG'); setTimeout(() => join().catch(() => {}), 1500); });
     await join();
   }
+  // One command outside the movements (waits for a movement command that is still being sent).
+  async function send(line) {
+    while (busy) await new Promise((r) => setTimeout(r, 20));
+    if (!cmd) throw new Error('not connected');
+    busy = true;
+    try { await cmd.writeValueWithResponse(new TextEncoder().encode(line)); } finally { busy = false; }
+  }
+  // Keep still: the card reader only works well while nothing moves.
+  function hold(on) { held = on; queue = []; cur = null; until = 0; }
   // moods: names from the answer; they play one after the other.
   function play(moods) { queue = (moods || []).flatMap((m) => G[m] || []); until = 0; }
   let cur = null, at = [0, 0];
@@ -31,6 +48,7 @@ window.JefBody = (() => {
   const travel = (d, v, a) => 1000 * (d < v * v / a ? 2 * Math.sqrt(d / a) : d / v + v / a);
   // Called often. face = {x, y} in -1..1 (or null); the camera sits on the head, so following is a small correction each step.
   function step(face, now = performance.now()) {
+    if (held) return last;
     if (now >= until) {
       cur = queue.shift() || null;
       if (cur) {
@@ -50,5 +68,5 @@ window.JefBody = (() => {
     cmd.writeValueWithResponse(new TextEncoder().encode(line)).then(() => { last = line; }, () => {}).finally(() => { busy = false; });
     return line;
   }
-  return { connect, play, step, names, gestures: G, get connected() { return !!cmd; } };
+  return { connect, send, hold, set onEvent(f) { onEvent = f; }, play, step, names, gestures: G, get connected() { return !!cmd; } };
 })();

@@ -348,6 +348,28 @@ function askRobot(body) {
   });
 }
 
+// Phone as webcam: only passes WebRTC connection data between the robot page and /robot/webcam.html (memory only, no video).
+const cam = { phoneAt: 0, viewers: new Map() };   // viewers: id -> { sdp, at, answer }
+function camSignal(b) {
+  const now = Date.now(), okId = (x) => typeof x === 'string' && /^[a-z0-9-]{8,40}$/.test(x), okSdp = (x) => typeof x === 'string' && x.length > 0 && x.length < 16000;
+  for (const [id, v] of cam.viewers) if (now - v.at > 30000) cam.viewers.delete(id);
+  if (b.me === 'phone') {
+    if (!b.on) { cam.phoneAt = 0; cam.viewers.clear(); return { offers: [] }; }
+    cam.phoneAt = now;
+    const v = okId(b.id) && okSdp(b.answer) && cam.viewers.get(b.id);
+    if (v) v.answer = b.answer;
+    return { offers: [...cam.viewers].filter(([, x]) => !x.answer).map(([id, x]) => ({ id, sdp: x.sdp })) };
+  }
+  if (b.me !== 'pc') throw bad('Bad request');
+  const on = now - cam.phoneAt < 8000;
+  if (on && okId(b.id) && okSdp(b.offer)) {
+    if (cam.viewers.size >= 4 && !cam.viewers.has(b.id)) throw bad('Too many viewers.', 429);
+    cam.viewers.set(b.id, { sdp: b.offer, at: now, answer: '' });
+  }
+  const v = okId(b.id) && cam.viewers.get(b.id);
+  return { on, off: !cam.phoneAt, answer: (v && v.answer) || null };
+}
+
 function readBody(req, max = MAX_BODY) {
   return new Promise((resolve, reject) => {
     let size = 0; const chunks = [];
@@ -465,6 +487,11 @@ async function api(req, res, url) {
     if (!ROBOT_SOCKET) throw bad('The robot is not set up on this server.', 503);
     const [status, out] = await askRobot(await readBody(req, 8000)).catch(() => { throw bad('The robot brain is not running.', 502); });
     return sendJson(res, status, out);
+  }
+
+  if (route === 'webcam' && method === 'POST') {
+    if (!ROBOT_SOCKET) throw bad('The robot is not set up on this server.', 503);
+    return sendJson(res, 200, camSignal(await readBody(req, 40000)));
   }
 
   if (route === 'tree') {
