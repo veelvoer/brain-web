@@ -8,6 +8,7 @@ const say = (t) => { $('txt').textContent = t; };
 let mood = null, moodUntil = 0, idleNext = 4, analyser = null, levels = null, shown = 'idle';
 const face_ = JefFace.create(cv, {
   tick(f, t) {
+    if (JefSleep.on) return JefSleep.face(f);
     // where to look: at you when the camera sees you
     f.look = face && performance.now() - faceAt < 800 ? { lx: face.x * 1.6, ly: face.y * 1.4 } : null;
     // mouth follows the loudness of the voice
@@ -32,7 +33,7 @@ const face_ = JefFace.create(cv, {
 });
 
 // ---------- body: the lamp moves along, when connected ----------
-setInterval(() => JefBody.step(face && performance.now() - faceAt < 800 ? face : null), 120);
+setInterval(() => JefBody.step(!JefSleep.on && face && performance.now() - faceAt < 800 ? face : null), 120);
 if (navigator.bluetooth) {
   $('lamp').hidden = false;
   JefBody.auto().catch(() => {});
@@ -148,7 +149,7 @@ if (window.RTCPeerConnection && navigator.mediaDevices) {
 async function follow() {
   await camera();
   JefUnlock.create({
-    button: $('gezicht'), video, seen: () => performance.now() - faceAt < 1500, free: () => !card && (state === 'idle' || state === 'listen'),
+    button: $('gezicht'), video, seen: () => performance.now() - faceAt < 1500, free: () => !card && !JefSleep.on && (state === 'idle' || state === 'listen'),
     hold: (on) => { if (!card) JefBody.hold(on); }, tell: (text, moods) => (state === 'think' || card ? say(text) : notice(text, moods, true)),
   });
 }
@@ -175,6 +176,7 @@ async function track() {
 // ---------- talking ----------
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 function listen() {
+  if (JefSleep.on) return;
   if (!SR || !running || paused || state !== 'idle') return;
   rec = new SR(); rec.lang = 'nl-BE'; rec.interimResults = false;
   let heard = '';
@@ -184,6 +186,7 @@ function listen() {
     else if (e.error === 'network') { paused = true; say('Spraakherkenning heeft geen verbinding. Tik om opnieuw te proberen.'); }
   };
   rec.onend = () => { rec = null; state = 'idle';
+    if (heard && JefSleep.hear(heard)) return;
     if (card && heard) { if (wantsStop(heard)) return cardStop('Oké, ik stop ermee.', ['neutraal'], true); heard = ''; }   // busy with a card: only stop counts
     if (answerYes && heard) { const v = answerYes.hears(heard); answerYes(v); if (v !== null) heard = ''; }
     else if (pcBusy && heard) { if (wantsStop(heard) || plainNo(heard)) { cmdStop = true; JefUnlock.cancel(); } heard = ''; }
@@ -201,6 +204,7 @@ function hush() {
 }
 // Plays the server's voice; without it the phone's own voice.
 async function speak(text, audio) {
+  if (JefSleep.on) { state = 'idle'; return; }
   say(text); state = 'talk'; hush();
   const id = talkId;
   let done = false, guard = 0, why = audio ? (actx ? '' : 'geen audio-uitgang') : 'geen geluid van de server';
@@ -231,6 +235,7 @@ async function greet(text) { speak(text, await voice(text)); }
 // He speaks up by himself (news from the lamp); newer news replaces older.
 let noticeId = 0;
 async function notice(text, moods, aside) {
+  if (JefSleep.on) return JefSleep.note(text);
   const id = ++noticeId, last = history[history.length - 1];
   if (!aside && last && !last.me && text !== CARD_HOLD) last.t += ` (Lampmelding: ${text})`;   // so he knows how it ended
   if (rec) { rec.onend = null; rec.abort(); rec = null; }
@@ -241,6 +246,7 @@ async function notice(text, moods, aside) {
   speak(text, audio);
 }
 async function ask(text) {
+  if (JefSleep.on) return;
   if (state === 'think') return;
   if (rec) { rec.onend = null; rec.abort(); rec = null; }
   state = 'think'; say('Jij: ' + text);
@@ -294,6 +300,7 @@ async function start() {
   greet(SR ? 'Hallo! Zeg maar iets.' : 'Hallo! Deze browser verstaat geen spraak. Open mij in Chrome.');
 }
 cv.addEventListener('click', () => {
+  if (JefSleep.wake()) return void fullscreen();
   if (!running || fullscreen()) return;
   if (state === 'talk') { hush(); noticeId++; state = 'idle'; paused = false; return void talked(); }
   paused = !paused;
@@ -309,3 +316,4 @@ JefNfc.init({
   tell: (text, moods) => (state === 'think' || card || !running ? say(text) : notice(text, moods, true)),
   face: (name) => { if (state === 'idle' || state === 'listen') { face_.set(name); JefBody.play([name]); } },
 });
+JefSleep.boot();
