@@ -189,5 +189,12 @@ window.JefUnlock = (() => {
     opt.button.hidden = false; show(); setInterval(watch, 1000);
     if (saved && saved.on) setTimeout(() => load().catch(() => {}), 5000);   // ready before you need it
   }
-  return { create, event, mac, get busy() { return busy; } };
+  // for the NFC cards (nfc.js): same questions to the PC, without the face
+  const ask = () => request('F?', 6000);
+  async function open(code) {
+    let v = await ask();
+    if (isNonce(v)) v = await request('FM ' + await mac(code, v), 9000);
+    return { ok: v === 'ok' || v === 'open', text: verdict(v) };
+  }
+  return { create, event, mac, ask, open, get busy() { return busy; } };
 })();

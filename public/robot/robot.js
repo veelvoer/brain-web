@@ -55,6 +55,7 @@ function cardStop(text, moods, tell) {
 function cardStart() {
   if (card) return;
   cardWanted = 0;
+  if (JefNfc.make()) return;   // the phone has its own NFC reader
   if (!navigator.bluetooth) return notice('Deze browser heeft geen Bluetooth. Open mij in Chrome, dan kan ik een kaart maken.', ['teleurgesteld']);
   if (!JefBody.connected) {
     cardWanted = performance.now() + 120000; $('lampnu').textContent = 'Verbind mijn lamp'; $('lampnu').hidden = false;
@@ -223,3 +224,5 @@ cv.addEventListener('click', () => {
   say(paused ? 'Gepauzeerd. Tik om verder te gaan.' : '');
   if (!paused) listen();
 });
+
+JefNfc.init((text, moods) => (state === 'think' || card || !running ? say(text) : notice(text, moods, true)));
