@@ -35,6 +35,7 @@ const face_ = JefFace.create(cv, {
 setInterval(() => JefBody.step(face && performance.now() - faceAt < 800 ? face : null), 120);
 if (navigator.bluetooth) {
   $('lamp').hidden = false;
+  JefBody.auto().catch(() => {});
   $('lampnu').onclick = () => {
     $('lampnu').textContent = 'Verbinden…';
     JefBody.connect().then(() => { $('lampnu').hidden = true; if (performance.now() < cardWanted) cardStart(); }, () => { $('lampnu').textContent = 'Niet gelukt, probeer opnieuw'; });
@@ -196,6 +197,8 @@ function fullscreen() {
 }
 $('go').onclick = () => {
   running = true;
+  JefNfc.start();
+  if (navigator.bluetooth && !JefBody.connected) JefBody.auto().then((ok) => ok || JefBody.connect()).catch(() => {});
   fullscreen();
   const AC = window.AudioContext || window.webkitAudioContext; if (AC) { actx = actx || new AC(); actx.resume(); }   // must happen on the tap
   $('start').hidden = true; 

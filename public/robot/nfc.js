@@ -33,6 +33,7 @@ window.JefNfc = (() => {
       if (rec.recordType !== 'text') continue;
       if (!saved.cards.includes(await hash(new TextDecoder(rec.encoding || 'utf-8').decode(rec.data)))) continue;
       last = performance.now();
+      for (let i = 0; i < 20 && !JefBody.connected; i++) await new Promise((r) => setTimeout(r, 500));   // it may just be reconnecting
       if (!JefBody.connected) return note('Ik ken je kaart, maar verbind eerst mijn lamp.', ['verlegen']);
       const v = await JefUnlock.open(saved.code);
       return note(v.text, [v.ok ? 'heelblij' : 'verward']);
@@ -70,5 +71,7 @@ window.JefNfc = (() => {
     if (saved.cards.length) scan().catch(() => {});   // works without a tap once permission was given
   }
   // true = this phone takes care of the card, the lamp's reader is not needed
-  return { init, make() { if (!('NDEFReader' in window)) return false; make(); return true; } };
+  // called on the Start tap, so Chrome may ask for NFC permission right away
+  const start = () => { if ('NDEFReader' in window && saved.cards.length) scan().catch(() => {}); };
+  return { init, start, make() { if (!('NDEFReader' in window)) return false; make(); return true; } };
 })();

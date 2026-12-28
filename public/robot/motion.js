@@ -18,8 +18,21 @@ window.JefBody = (() => {
   const names = ['ja', 'nee', 'links', 'rechts', 'omhoog', 'omlaag', 'dans'];   // movement only, no face
   const clamp = (v, m) => Math.max(-m, Math.min(m, v));
   let cmd = null, onEvent = () => {}, held = false, busy = false, last = '', base = { h: 0, k: 0 }, queue = [], until = 0;
+  let linked = null;   // the lamp we keep connected
   async function connect() {
-    const dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [SERVICE] }] });
+    if (cmd) return;
+    await use(await navigator.bluetooth.requestDevice({ filters: [{ services: [SERVICE] }] }));
+  }
+  // Without a tap: only a lamp chosen before, and only if Chrome remembers it (chrome://flags, new permissions backend).
+  async function auto() {
+    if (cmd || linked || !navigator.bluetooth.getDevices) return !!cmd;
+    const dev = (await navigator.bluetooth.getDevices())[0];
+    if (!dev) return false;
+    await use(dev).catch(() => {});
+    return !!cmd;
+  }
+  let timer = 0;
+  async function use(dev) {
     const join = async () => {
       const service = await (await dev.gatt.connect()).getPrimaryService(SERVICE), c = await service.getCharacteristic(CMD);
       try {   // messages from the lamp; without them he can still move
@@ -29,8 +42,10 @@ window.JefBody = (() => {
       } catch (_) {}
       last = ''; cmd = c;
     };
-    dev.addEventListener('gattserverdisconnected', () => { cmd = null; onEvent('WEG'); setTimeout(() => join().catch(() => {}), 1500); });
-    await join();
+    // keep trying until the lamp is back (switched off, out of range, restarted)
+    const again = () => { clearTimeout(timer); timer = setTimeout(() => join().catch(again), 3000); };
+    if (linked !== dev) { linked = dev; dev.addEventListener('gattserverdisconnected', () => { cmd = null; onEvent('WEG'); again(); }); }
+    await join().catch((e) => { again(); throw e; });
   }
   // One command outside the movements (waits for a movement command that is still being sent).
   async function send(line) {
@@ -68,5 +83,5 @@ window.JefBody = (() => {
     cmd.writeValueWithResponse(new TextEncoder().encode(line)).then(() => { last = line; }, () => {}).finally(() => { busy = false; });
     return line;
   }
-  return { connect, send, hold, set onEvent(f) { onEvent = f; }, play, step, names, gestures: G, get connected() { return !!cmd; } };
+  return { connect, auto, send, hold, set onEvent(f) { onEvent = f; }, play, step, names, gestures: G, get connected() { return !!cmd; } };
 })();
