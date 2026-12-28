@@ -31,5 +31,28 @@ button:active{background:#2a2d33}
 #nfc { position: fixed; top: calc(116px + env(safe-area-inset-top)); right: calc(12px + env(safe-area-inset-right)); font-size: 14px; padding: 8px 16px; color: #8aa; background: transparent; border-color: #355; }
 #nfc[hidden] { display: none; }
 #nfc.on::before { content: '\2713'; margin-right: 6px; }
-#nstap { position: fixed; left: 50%; top: calc(8px + env(safe-area-inset-top)); transform: translateX(-50%); z-index: 5; max-width: 60%; padding: 8px 16px; background: #111316; border: 1px solid #3a3d44; border-radius: 12px; font-size: 15px; text-align: center; pointer-events: none; }
-#nstap[hidden] { display: none; }
+#nfc.on::before { content: none; }
+#npaneel { z-index: 6; max-height: 88%; }
+#npaneel a { color: #ffb48a; }
+#nstatus { font-weight: 600; }
+#nbox { display: flex; flex-direction: column; gap: 10px; }
+#nbox label { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 44px; font-size: 15px; }
+#nbox label input { width: 22px; height: 22px; flex: none; }
+#nlijst { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+#nlijst li { display: flex; gap: 8px; }
+#nlijst input { flex: 1; min-width: 0; font: inherit; color: #dde3e8; background: #000; border: 1px solid #3a3d44; border-radius: 12px; padding: 10px 14px; }
+#nlijst button { padding: 8px 16px; }
+button:disabled { opacity: .45; }
+#pc { position: fixed; z-index: 5; top: calc(12px + env(safe-area-inset-top)); left: calc(12px + env(safe-area-inset-left)); max-width: 52%; font-size: 14px; padding: 8px 16px; background: #111316; text-align: left; }
+#pc[hidden] { display: none; }
+#pc::before { content: '\25CF'; margin-right: 8px; color: #6b737b; }
+#pc[data-s="open"]::before { color: #4cd07d; }
+#pc[data-s="slot"]::before { color: #5aa9ff; }
+#pc[data-s="offline"]::before, #pc[data-s="weg"]::before, #pc[data-s="login"]::before { color: #ff5a4a; }
+#tik { position: fixed; inset: 0; z-index: 9; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 24px; text-align: center; background: #1b1d21; color: #fff; }
+#tik[hidden] { display: none; }
+#tik strong { font-size: 34px; line-height: 1.15; }
+#tik span { font-size: 18px; max-width: 20em; }
+#tik.open { background: #12663a; }
+#tik.slot { background: #174a86; }
+#tik.fout { background: #8a1f1f; }

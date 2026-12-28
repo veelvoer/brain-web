@@ -57,4 +57,12 @@ Your password and session secret live only in the environment file, never in thi
 MIT
 
 ## Face unlock (robot page)
-Optional and off by default. The phone recognises your face in the browser ([face-api](https://github.com/vladmandic/face-api) 1.7.15, MIT, self-hosted in `public/robot/gezicht/`, loaded only when used) and answers a one-time challenge from the PC over the lamp. Face samples and the pairing code stay in that browser's localStorage; nothing goes to the server. It needs the lamp firmware and PC daemon, which are not in this repo.
+Optional and off by default. The phone recognises your face in the browser ([face-api](https://github.com/vladmandic/face-api) 1.7.15, MIT, self-hosted in `public/robot/gezicht/`, loaded only when used) and answers a one-time challenge from the PC (over the network, see below, or over the lamp). Face samples and the pairing code stay in that browser's localStorage; nothing goes to the server. It needs a PC daemon, which is not in this repo.
+
+## PC lock from the phone (robot page)
+Only when the robot page is set up. `pclink.js` relays messages between the signed-in phone (`POST /api/jef`) and a daemon on your PC that calls in with a long poll (`POST /api/jef/pc`), so the PC needs no open port. Tap an NFC card on the phone (Chrome on Android) to unlock or lock the PC.
+
+- Phone and PC share a pairing code that is never sent. Commands are signed (HMAC-SHA256) over a one-time number from the PC that expires after 10 seconds; the PC's answers are signed too. The relay cannot forge an unlock, it can only drop messages.
+- The PC signs in with a token derived from the code; the server stores only its hash (`pclink.json` in the state directory).
+- Limit: this server also serves the page that holds the code. Whoever controls the server could change that page.
+- Card numbers can be copied: treat a card as convenience, not strong security.

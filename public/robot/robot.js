@@ -202,7 +202,7 @@ $('go').onclick = () => {
   fullscreen();
   const AC = window.AudioContext || window.webkitAudioContext; if (AC) { actx = actx || new AC(); actx.resume(); }   // must happen on the tap
   $('start').hidden = true; 
-  if (navigator.wakeLock) { const wake = () => navigator.wakeLock.request('screen').catch(() => {}); wake(); document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && wake()); }
+  JefNet.awake();
   start();
 };
 // Ask for camera and microphone up front, so the phone shows both questions before anything else happens.
@@ -228,4 +228,7 @@ cv.addEventListener('click', () => {
   if (!paused) listen();
 });
 
-JefNfc.init((text, moods) => (state === 'think' || card || !running ? say(text) : notice(text, moods, true)));
+JefNfc.init({
+  tell: (text, moods) => (state === 'think' || card || !running ? say(text) : notice(text, moods, true)),
+  face: (name) => { if (state === 'idle' || state === 'listen') { face_.set(name); JefBody.play([name]); } },
+});

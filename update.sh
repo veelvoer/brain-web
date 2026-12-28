@@ -23,7 +23,7 @@ fi
 echo "Updated $before -> $after"
 git --no-pager log --oneline "$before..$after" | head -20
 
-for f in server.js store.js oauth.js mcp.js public/*.js; do node --check "$f"; done
+for f in server.js pclink.js store.js oauth.js mcp.js public/*.js; do node --check "$f"; done
 
 echo "Restarting $SERVICE (can take up to 15 s) ..."
 sudo systemctl restart "$SERVICE"

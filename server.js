@@ -370,6 +370,9 @@ function camSignal(b) {
   return { on, off: !cam.phoneAt, answer: (v && v.answer) || null };
 }
 
+// Phone and PC lock (robot page): only passes signed messages on, see pclink.js.
+const pcLink = ROBOT_SOCKET ? require('./pclink').createPcLink({ bad, readBody, sendJson, clientIp, stateDir: STATE_DIR }) : null;
+
 function readBody(req, max = MAX_BODY) {
   return new Promise((resolve, reject) => {
     let size = 0; const chunks = [];
@@ -481,7 +484,9 @@ async function api(req, res, url) {
   }
   if (route === 'auth-config' && method === 'GET') return sendJson(res, 200, { google: !!(oauth && oauth.googleReady()) });
   if (route === 'logout' && method === 'POST') return sendJson(res, 200, { ok: true }, { 'Set-Cookie': setCookie('', 0) });
+  if (route === 'jef/pc' && method === 'POST' && pcLink) return pcLink.pc(req, res);   // the PC has its own token
   if (!isAuthed(req)) throw bad('Not signed in', 401);
+  if (route === 'jef' && method === 'POST') { if (!pcLink) throw bad('The robot is not set up on this server.', 503); return pcLink.phone(req, res); }
   if (route === 'me') return sendJson(res, 200, { ok: true });
   if (route === 'robot' && method === 'POST') {
     if (!ROBOT_SOCKET) throw bad('The robot is not set up on this server.', 503);
@@ -714,4 +719,8 @@ const server = http.createServer(async (req, res) => {
   }
 });
 server.listen(PORT, HOST, () => console.log(`brain-web listening on ${HOST}:${PORT}, vault ${VAULT}`));
-for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => server.close(() => process.exit(0)));
+for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => {
+  server.close(() => process.exit(0));
+  if (pcLink) pcLink.close();
+  setTimeout(() => process.exit(0), 4000).unref();   // open connections must not hold up a restart
+});

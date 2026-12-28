@@ -1,7 +1,7 @@
 'use strict';
 // Unlocks the PC with your face. The recognising happens here on the phone; samples and pairing code stay in this browser.
-// The lamp has no secure Bluetooth, so the PC never gets a bare "unlock": it sends a one-time number and
-// only believes the answer (HMAC) of the phone that knows the pairing code.
+// The PC is reached over the internet (net.js); the lamp's Bluetooth and USB are the fallback. Neither ever carries a bare "unlock":
+// the PC sends a one-time number and only believes the answer (HMAC) of the phone that knows the pairing code.
 window.JefUnlock = (() => {
   const STORE = 'jef-gezicht', SAMPLES = 6, MATCH = 0.45, TURN = 0.10;   // MATCH: lower = stricter (face-api's own default is 0.6)
   const $ = (id) => document.getElementById(id), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -10,7 +10,6 @@ window.JefUnlock = (() => {
   const keep = () => { if (saved) localStorage.setItem(STORE, JSON.stringify(saved)); else localStorage.removeItem(STORE); };
 
   // ---------- secret ----------
-  const cleanCode = (t) => { const c = t.toUpperCase().replace(/[^0-9A-Z]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1'); return /^[0-9A-HJKMNP-TV-Z]{16}$/.test(c) ? c : null; };
   async function mac(code, nonce) {
     const b = (t) => new TextEncoder().encode(t);
     const key = await crypto.subtle.importKey('raw', await crypto.subtle.digest('SHA-256', b('jef-gezicht-sleutel:' + code)), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
@@ -98,37 +97,55 @@ window.JefUnlock = (() => {
     if (busy) return; busy = true; stopped = false; opt.hold(true);
     try { return await work(); } finally { busy = false; opt.hold(false); }
   }
-  // Asks a fresh number and answers it. Returns the PC's verdict.
-  async function unlock() {
-    let n = await request('F?', 6000);
-    if (n === null) { await sleep(1600); n = await request('F?', 6000); }
-    if (!isNonce(n)) return n;
-    if (!saved || stopped) return 'fout';
-    return request('FM ' + await mac(saved.code, n), 9000);
+  // ---------- the PC: internet first, then the lamp ----------
+  // 'open' | 'slot' | 'onbekend' | 'geen' (not paired) | 'wacht' | null (no answer)
+  async function state() {
+    const n = await JefNet.ask(); if (n) return n.state;
+    if (!JefBody.connected) return JefNet.code ? null : 'geen';
+    const a = await request('F?', 6000);
+    return isNonce(a) ? 'slot' : a;
   }
-  const RESULT = { ok: 'Hoi, je pc is open.', open: 'Je pc is niet vergrendeld.', geen: 'Je pc is nog niet gekoppeld. Voer daar jef-nfc koppel-gezicht uit.', wacht: 'Je pc laat even niemand toe. Wacht een minuut.', fout: 'Je pc weigert. Klopt de koppelcode nog?' };
-  const verdict = (v) => RESULT[v] || 'Je pc antwoordt niet. Staat hij aan, en zit de lamp er met usb aan?';
+  const RESULT = { ok: 'Hoi, je pc is open.', open: 'Je pc is niet vergrendeld.', geen: 'Je pc is nog niet gekoppeld. Voer daar jef-nfc koppel uit.', wacht: 'Je pc laat even niemand toe. Wacht een minuut.', fout: 'Je pc weigert. Klopt de koppelcode nog?', onbekend: 'Je pc weet niet of het scherm op slot is.' };
+  const NONE = { login: 'Je bent uitgelogd. Log eerst in op je brain.', weg: 'Geen internet op de gsm.' };
+  const none = () => NONE[JefNet.state] || 'Ik bereik je pc niet. Staat hij aan en heeft hij internet?';
+  // want: 'open' | 'slot' | 'wissel'
+  async function act(want) {
+    const code = JefNet.code; if (!code) return { ok: false, text: RESULT.geen };
+    const n = await JefNet.act(want);
+    if (n) {
+      const ok = n.result === 'ok';
+      return { ok, did: n.did, text: ok ? (n.did === 'slot' ? 'Je pc is op slot.' : n.already ? RESULT.open : RESULT.ok) : n.result === 'fout' ? (n.did === 'slot' ? 'Vergrendelen lukte niet op je pc.' : 'Je pc ging niet open. Gebruik je wachtwoord.') : RESULT[n.result] || none() };
+    }
+    if (want === 'slot' || !JefBody.connected) return { ok: false, text: none() };
+    let v = await request('F?', 6000);   // the lamp can only open
+    if (v === null) { await sleep(1600); v = await request('F?', 6000); }
+    if (isNonce(v)) v = await request('FM ' + await mac(code, v), 9000);
+    if (v === 'open' && want === 'wissel') return { ok: false, text: 'Zonder internet kan ik je pc alleen openen, niet op slot zetten.' };
+    return { ok: v === 'ok' || v === 'open', did: 'open', text: RESULT[v] || none() };
+  }
   const MISS = { onbekend: 'Ik herken je niet.', weg: 'Ik zie geen gezicht.', stil: 'Ik zag je hoofd niet bewegen.' };
 
-  // ---------- by itself: only when the lamp is connected, someone is there and the PC says it is locked ----------
+  // ---------- by itself: only when the PC can be reached, someone is there and the PC says it is locked ----------
+  // A face counts only with the code it was taught under: a new pairing must not let in a face someone taught in between.
+  const mine = () => !!saved && saved.code === JefNet.code;
   let next = 0, sulk = false, gone = 0;
   async function watch() {
     const now = performance.now();
     if (opt.seen()) gone = 0; else gone = gone || now;
     if (gone && now - gone > 3000) sulk = false;   // you walked away: next time he asks again
-    if (!saved || !saved.on || busy || sulk || gone || now < next || !JefBody.connected || !opt.free()) return;
+    if (!mine() || !saved.on || busy || sulk || gone || now < next || !(JefNet.online || JefBody.connected) || !opt.free()) return;
     next = Infinity;
     let pause = 6000;
     try {
-      const a = await request('F?', 6000);
-      if (a === null) pause = 30000; else if (a === 'geen' || a === 'wacht') pause = 60000;
-      else if (isNonce(a) && !busy && opt.free()) await guarded(async () => {
+      const a = await state();
+      if (a === 'geen' || a === 'wacht') pause = 60000;
+      else if (a === 'slot' && !busy && opt.free()) await guarded(async () => {
         const r = await recognise((t) => opt.tell(t, ['nieuwsgierig']));
         if (r === 'stil' && !stopped) { sulk = true; opt.tell(MISS.stil, ['verward']); }
         if (r !== 'ok') return;
-        const v = await unlock(); pause = 10000;
-        if (v !== 'ok' && v !== 'open') sulk = true;
-        if (!stopped) opt.tell(verdict(v), [v === 'ok' ? 'heelblij' : 'verward']);
+        const v = await act('open'); pause = 10000;
+        if (!v.ok) sulk = true;
+        if (!stopped) opt.tell(v.text, [v.ok ? 'heelblij' : 'verward']);
       });
     } catch (e) { pause = 60000; console.warn('gezicht:', e.message); }
     next = performance.now() + pause;
@@ -138,13 +155,19 @@ window.JefUnlock = (() => {
   const note = (t) => { $('gmsg').textContent = t; };
   function show() {
     opt.button.classList.toggle('on', !!(saved && saved.on));
-    $('gcodebox').hidden = !!saved; for (const id of ['gtest', 'gaan', 'gweg']) $(id).hidden = !saved;
+    $('gcodebox').hidden = !!saved; $('gcode').hidden = !!JefNet.code && JefNet.online; for (const id of ['gtest', 'gaan', 'gweg']) $(id).hidden = !saved;
     if (saved) $('gaan').textContent = saved.on ? 'Zet uit' : 'Zet aan';
   }
-  // Teaching a face always needs the code again: whoever picks up the phone cannot add himself.
+  // Teaching a face needs an open PC or the code again: whoever picks up the phone cannot add himself.
   async function enrol() {
-    const code = cleanCode($('gcode').value);
+    let code = JefNet.clean($('gcode').value);
+    if (!code && !$('gcode').value.trim() && JefNet.code) {
+      note('Even kijken of je pc open is…');
+      if (await state() !== 'open') return note('Ontgrendel eerst je pc, of tik de koppelcode opnieuw in.');
+      code = JefNet.code;
+    }
     if (!code) return note('Die code klopt niet. Ze heeft 16 tekens, in groepjes van vier.');
+    if (code !== JefNet.code) { if (JefNet.code) JefNfc.wipe(); JefNet.setCode(code); }
     $('gcode').blur(); $('gleer').disabled = true;
     try {
       await guarded(async () => {
@@ -165,6 +188,7 @@ window.JefUnlock = (() => {
     $('gleer').disabled = false; show();
   }
   async function test() {
+    if (!mine()) return note('Je pc is opnieuw gekoppeld. Tik op Vergeet mijn gezicht en leer het opnieuw.');
     $('gtest').disabled = true;
     try {
       await guarded(async () => {
@@ -172,8 +196,7 @@ window.JefUnlock = (() => {
         const t0 = performance.now(), r = await recognise(note), info = lastScore === null ? '' : ` (afstand ${lastScore.toFixed(2)}, moet onder ${MATCH}; ${((performance.now() - t0) / 1000).toFixed(0)} s)`;
         if (stopped) return;
         if (r !== 'ok') return note(MISS[r] + info);
-        if (!JefBody.connected) return note('Ik herken je. Verbind nu nog mijn lamp.' + info);
-        note('Ik herken je. ' + verdict(await unlock()) + info);
+        note('Ik herken je. ' + (await act('open')).text + info);
       });
     } catch (e) { note('Dat ging mis: ' + e.message); }
     $('gtest').disabled = false;
@@ -181,20 +204,14 @@ window.JefUnlock = (() => {
   // free(): nothing else going on; seen(): a face in view; tell(text, moods): say it; hold(on): keep the lamp still
   function create(o) {
     opt = o; video = o.video;
-    opt.button.onclick = () => { $('gpaneel').hidden = false; note(saved ? (saved.on ? 'Staat aan.' : 'Staat uit.') : 'Voer op je pc jef-nfc koppel-gezicht uit en tik de code hier in.'); show(); };
+    opt.button.onclick = () => { $('gpaneel').hidden = false; note(saved ? (saved.on ? 'Staat aan.' : 'Staat uit.') : JefNet.code ? 'Je pc is al gekoppeld. Laat hem open staan en tik op Leer mijn gezicht.' : 'Voer op je pc jef-nfc koppel uit en tik de code hier in.'); show(); };
     $('gdicht').onclick = () => { stopped = true; $('gpaneel').hidden = true; };
     $('gleer').onclick = enrol; $('gtest').onclick = test;
     $('gaan').onclick = () => { saved.on = !saved.on; if (!saved.on) stopped = true; keep(); next = 0; sulk = false; note(saved.on ? 'Staat aan.' : 'Staat uit.'); show(); };
-    $('gweg').onclick = () => { stopped = true; saved = null; keep(); lastScore = null; note('Vergeten: gezicht en code zijn gewist op deze gsm.'); show(); };
+    $('gweg').onclick = () => { stopped = true; saved = null; keep(); lastScore = null; note('Vergeten: je gezicht is gewist op deze gsm.'); show(); };
     opt.button.hidden = false; show(); setInterval(watch, 1000);
     if (saved && saved.on) setTimeout(() => load().catch(() => {}), 5000);   // ready before you need it
   }
-  // for the NFC cards (nfc.js): same questions to the PC, without the face
-  const ask = () => request('F?', 6000);
-  async function open(code) {
-    let v = await ask();
-    if (isNonce(v)) v = await request('FM ' + await mac(code, v), 9000);
-    return { ok: v === 'ok' || v === 'open', text: verdict(v) };
-  }
-  return { create, event, mac, ask, open, get busy() { return busy; } };
+  const forget = () => { stopped = true; saved = null; keep(); if (opt) show(); };
+  return { create, event, mac, state, act, forget, get busy() { return busy; } };
 })();

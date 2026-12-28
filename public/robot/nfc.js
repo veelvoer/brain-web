@@ -1,108 +1,142 @@
 'use strict';
-// Card unlock with the phone's own NFC reader (Chrome on Android). The card gets a random secret; this phone keeps only its hash.
-// The PC is opened through the lamp with the same pairing code as face unlock (see unlock.js).
+// Tap a card on this phone: the locked PC opens, the open PC locks. Uses the phone's own NFC reader (Chrome on Android).
+// Only the card's number is used, nothing is written on it; the phone keeps a hash of it. The PC is reached through net.js, or the lamp.
 window.JefNfc = (() => {
-  const STORE = 'jef-nfc', $ = (id) => document.getElementById(id);
-  let saved = { code: null, cards: [] }; try { saved = JSON.parse(localStorage.getItem(STORE)) || saved; } catch (_) {}
+  const STORE = 'jef-nfc', AWAY = 2500, $ = (id) => document.getElementById(id);
+  const has = 'NDEFReader' in window;
+  let saved = {}; try { saved = JSON.parse(localStorage.getItem(STORE)) || {}; } catch (_) {}
+  // older versions kept bare hashes
+  saved = { cards: (Array.isArray(saved.cards) ? saved.cards : []).map((c, i) => (typeof c === 'string' ? { h: c, name: 'Kaart ' + (i + 1) } : c)).filter((c) => c && typeof c.h === 'string'), toggle: saved.toggle !== false, code: saved.code };
   const keep = () => localStorage.setItem(STORE, JSON.stringify(saved));
   const hash = async (t) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)))].map((v) => v.toString(16).padStart(2, '0')).join('');
-  let reader = null, making = 0, last = 0, tell = (t) => {};
-  const note = (t, moods) => { $('nmsg').textContent = t; if (!$('npaneel').hidden) return; tell(t, moods || ['blij']); };
+  let reader = null, starting = null, stop = null, nfc = has ? 'uit' : 'geen', adding = 0, busy = false, last = { h: '', at: -1e9 }, tell = () => {}, face = () => {};
+  const buzz = (p) => { try { navigator.vibrate && navigator.vibrate(p); } catch (_) {} };
+  const note = (t, moods) => { $('nmsg').textContent = t; if ($('npaneel').hidden) tell(t, moods || ['blij']); };
 
-  // what it is doing right now, always on screen (not spoken)
-  let clock = 0;
-  function step(text, keepMs) {
-    clearInterval(clock); clearTimeout(clock);
-    $('nstap').hidden = !text; $('nstap').textContent = text;
-    if (keepMs) clock = setTimeout(() => step(''), keepMs);
-  }
-  function countdown() {
-    const show = () => {
-      const s = Math.ceil((making - performance.now()) / 1000);
-      if (!making) return;
-      if (s <= 0) { making = 0; return step('Gestopt: geen kaart gezien.', 8000); }
-      $('nstap').textContent = `3/4 Wachten op je kaart… nog ${s} s`;
-    };
-    step('3/4 Wachten op je kaart…'); show(); clock = setInterval(show, 500);
+  // ---------- big sign over the whole screen ----------
+  let signTimer = 0;
+  function sign(kind, title, text, ms) {
+    clearTimeout(signTimer);
+    $('tik').hidden = false; $('tik').className = kind; $('tikt').textContent = title; $('tiks').textContent = text || '';
+    if (ms) signTimer = setTimeout(() => { $('tik').hidden = true; }, ms);
   }
 
-  async function scan() {
-    if (reader) return;
-    const r = new NDEFReader();
-    r.onreading = read; r.onreadingerror = () => { if (making) step('Kaart gezien, maar niet leesbaar.'); if (making) note('Deze kaart kan ik niet lezen. Probeer een andere (NTAG werkt het best).', ['verward']); };
-    reader = r;
-    try { await r.scan(); } catch (e) { reader = null; throw e; }
+  // ---------- reader ----------
+  function scan() {
+    if (!has) return Promise.reject(new Error('geen NFC'));
+    if (reader && !starting) return Promise.resolve();
+    if (!starting) starting = (async () => {
+      const r = new NDEFReader(), ctl = new AbortController();
+      r.onreading = (e) => reader === r && read(e).catch((err) => { busy = false; sign('fout', 'Dat ging mis', err.message, 4000); });
+      r.onreadingerror = () => { buzz(300); sign('fout', 'Kaart niet leesbaar', 'Hou ze stil tegen de achterkant. Lukt het nooit, dan kan Chrome dit type kaart niet lezen: neem een NTAG-sticker.', 6000); };
+      try { reader = r; await r.scan({ signal: ctl.signal }); stop = ctl; nfc = 'aan'; } catch (e) { reader = null; nfc = e.name === 'NotAllowedError' ? 'toestemming' : 'uit'; throw e; } finally { starting = null; show(); }
+    })();
+    return starting;
   }
+  // By itself, without a tap, once Chrome has the permission; keeps trying while NFC is switched off on the phone.
+  async function auto() {
+    if (!has || reader || starting || document.visibilityState !== 'visible') return;
+    try { if ((await navigator.permissions.query({ name: 'nfc' })).state === 'granted') await scan(); else { nfc = 'toestemming'; show(); } } catch (_) {}
+  }
+
+  // ---------- a card was held against the phone ----------
   async function read(ev) {
-    if (making) {
-      const until = making; making = 0;
-      if (performance.now() > until) return;
-      step('4/4 Kaart gezien, ik schrijf… hou ze stil');
-      const token = 'JEF:' + [...crypto.getRandomValues(new Uint8Array(16))].map((v) => v.toString(16).padStart(2, '0')).join('');
-      try {
-        await reader.write({ records: [{ recordType: 'text', data: token }] });
-        saved.cards = [...saved.cards, await hash(token)].slice(-5); keep(); last = performance.now();
-        step('Klaar: kaart geschreven en opgeslagen.', 8000);
-        note('Gelukt, je kaart is klaar! Haal ze weg en hou ze er opnieuw tegen om ze te gebruiken.', ['heelblij']);
-      } catch (e) {
-        // card that cannot be written (e.g. MIFARE Classic): remember its number instead
-        if (ev.serialNumber) {
-          saved.cards = [...saved.cards, await hash('ID:' + ev.serialNumber)].slice(-5); keep(); last = performance.now();
-          step('Klaar: op deze kaart kan ik niet schrijven, ik onthoud haar nummer.', 10000);
-          note('Gelukt! Ik onthoud het nummer van deze kaart. Haal ze weg en hou ze er opnieuw tegen.', ['heelblij']);
-          return show();
-        }
-        step('Schrijven mislukt: ' + (e.name || 'fout'), 15000); note('Schrijven is niet gelukt. Vraag het opnieuw en hou de kaart stil.', ['verdrietig']); }
-      return show();
-    }
-    if (performance.now() - last < 4000) return;
-    const seen = ev.message.records.filter((r) => r.recordType === 'text').map((r) => new TextDecoder(r.encoding || 'utf-8').decode(r.data));
-    if (ev.serialNumber) seen.push('ID:' + ev.serialNumber);
-    for (const value of seen) {
-      if (!saved.cards.includes(await hash(value))) continue;
-      last = performance.now();
-      for (let i = 0; i < 20 && !JefBody.connected; i++) await new Promise((r) => setTimeout(r, 500));   // it may just be reconnecting
-      if (!JefBody.connected) return note('Ik ken je kaart, maar verbind eerst mijn lamp.', ['verlegen']);
-      const v = await JefUnlock.open(saved.code);
-      return note(v.text, [v.ok ? 'heelblij' : 'verward']);
-    }
-  }
-  // Only while the PC is unlocked: otherwise anyone holding the phone could make himself a key.
-  async function make() {
+    const now = performance.now(), values = [];
+    if (ev.serialNumber) values.push('ID:' + ev.serialNumber);
+    for (const r of (ev.message && ev.message.records) || []) if (r.recordType === 'text') values.push(new TextDecoder(r.encoding || 'utf-8').decode(r.data));   // cards written by an older version
+    const hs = await Promise.all(values.map(hash)), key = hs[0] || '';
+    const again = key === last.h && now - last.at < AWAY;   // still lying there
+    last = { h: key, at: now };
+    if (again || busy) return;
+    const card = saved.cards.find((c) => hs.includes(c.h));
+    if (adding) return add(ev.serialNumber, card, hs[0]);
+    if (!card) { buzz(300); return sign('fout', 'Onbekende kaart', 'Voeg ze eerst toe met de knop Pc & kaarten.', 3000); }
+    busy = true; buzz(40); sign('bezig', card.name, 'Even geduld…');
     try {
-      if (!saved.code) { $('npaneel').hidden = false; show(); return note('Tik eerst je koppelcode in.'); }
-      if (!JefBody.connected) return note('Verbind eerst mijn lamp, en vraag het dan opnieuw.', ['verlegen']);
-      step('1/4 NFC aanzetten…');
-      await scan();
-      step('2/4 Controleren of je pc open is…');
-      const a = await JefUnlock.ask();
-      if (a !== 'open') step(a === null ? 'Gestopt: je pc antwoordt niet.' : `Gestopt: je pc zegt "${a}".`, 15000);
-      if (a !== 'open') return note(a === 'geen' ? 'Je pc is nog niet gekoppeld. Voer daar jef-nfc koppel-gezicht uit.' : 'Ik maak alleen een kaart als je pc aanstaat en open is.', ['teleurgesteld']);
-      making = performance.now() + 60000; countdown();
-      note('Hou de kaart maar tegen mijn achterkant, en hou ze stil.', ['nieuwsgierig']);
-    } catch (e) { step('NFC mislukt: ' + (e.name || 'fout'), 15000); note('NFC start niet. Zet NFC aan op de gsm en geef toestemming.', ['verward']); }
+      const r = await JefUnlock.act(saved.toggle ? 'wissel' : 'open');
+      const good = r.ok; buzz(good ? [60, 60, 60] : 400);
+      if (good) sign(r.did === 'slot' ? 'slot' : 'open', r.did === 'slot' ? 'Pc op slot' : 'Pc open', card.name, 2200); else sign('fout', 'Niet gelukt', r.text, 5000);
+      face(good ? (r.did === 'slot' ? 'knipoog' : 'heelblij') : 'verward');
+    } finally { busy = false; last.at = performance.now(); }
   }
+
+  // ---------- adding a card ----------
+  let clock = 0;
+  function stopAdding(text) { adding = 0; clearInterval(clock); if (text !== undefined) $('nmsg').textContent = text; show(); }
+  async function add(uid, known, h) {
+    if (known) { stopAdding(); buzz(60); sign('open', 'Deze ken ik al', known.name, 2500); return note(`Deze kaart ken ik al: ${known.name}.`, ['knipoog']); }
+    if (!uid) { buzz(300); return sign('fout', 'Kaart zonder nummer', 'Chrome geeft voor deze kaart geen nummer. Probeer een andere.', 5000); }
+    if (/^08(:|$)/i.test(uid) && uid.replace(/:/g, '').length === 8) { buzz(300); return sign('fout', 'Deze kan niet', 'Bankkaarten en gsm’s geven elke keer een ander nummer. Neem een andere kaart.', 6000); }
+    if (saved.cards.length >= 20) return stopAdding('Er staan al 20 kaarten in. Verwijder er eerst een.');
+    let n = 1; while (saved.cards.some((c) => c.name === 'Kaart ' + n)) n++;
+    saved.cards.push({ h, name: 'Kaart ' + n }); keep(); stopAdding(); buzz([60, 60, 60]);
+    sign('open', 'Kaart toegevoegd', 'Kaart ' + n, 2500);
+    last.at += 2500;
+    note('Gelukt, je kaart is klaar! Haal ze weg en hou ze er opnieuw tegen om ze te gebruiken.', ['heelblij']);
+  }
+  // Only while the PC says (signed) that it is open: otherwise anyone holding the phone could make himself a key.
+  async function make() {
+    if (!JefNet.code) { open(); return note('Tik eerst je koppelcode in.'); }
+    try { await scan(); } catch (_) { open(); return note(nfcText()); }
+    const s = await JefUnlock.state();
+    if (s !== 'open') return note(s === 'geen' ? 'Je pc is nog niet gekoppeld. Voer daar jef-nfc koppel uit.' : s === null ? 'Ik bereik je pc niet. Staat hij aan?' : 'Ik voeg alleen een kaart toe als je pc open is. Ontgrendel hem eerst.', ['teleurgesteld']);
+    adding = performance.now() + 60000; last.h = ''; clearInterval(clock);
+    const count = () => { const left = Math.ceil((adding - performance.now()) / 1000); if (left <= 0) { $('tik').hidden = true; return stopAdding('Gestopt: geen kaart gezien.'); } if (!$('tik').className.includes('fout') || $('tik').hidden) sign('bezig', 'Hou je kaart tegen de achterkant', `Nog ${left} s. Tik om te stoppen.`); };
+    count(); clock = setInterval(count, 1000); show();
+    tell('Hou de kaart maar tegen mijn achterkant.', ['nieuwsgierig']);
+  }
+
+  // ---------- panel ----------
+  const STATE = { geen: 'Pc niet gekoppeld', laden: 'Pc zoeken…', login: 'Eerst inloggen', weg: 'Geen internet', offline: 'Pc offline', open: 'Pc verbonden: open', slot: 'Pc verbonden: op slot', onbekend: 'Pc verbonden, slot onbekend' };
+  const nfcText = () => ({ aan: 'Kaartlezer staat aan.', uit: 'Kaartlezer start niet. Zet NFC aan op je gsm.', toestemming: 'Tik op “Kaartlezer aanzetten” en kies Toestaan.', geen: 'Deze browser kan geen kaarten lezen. Gebruik Chrome op Android.' })[nfc];
+  function open() { $('npaneel').hidden = false; show(); }
   function show() {
-    $('ncodebox').hidden = !!saved.code; $('nmaak').hidden = !saved.code; $('nweg').hidden = !saved.code;
-    $('nfc').classList.toggle('on', saved.cards.length > 0);
+    const code = !!JefNet.code;
+    $('ncodebox').hidden = code; $('nbox').hidden = !code; $('nweg').hidden = !code;
+    $('nlees').textContent = nfcText(); $('naan').hidden = !has || nfc === 'aan'; $('nmaak').hidden = !has;
+    $('nmaak').textContent = adding ? 'Stop' : 'Kaart toevoegen'; $('ntoggle').checked = saved.toggle;
+    $('nslot').disabled = JefNet.state !== 'open';
+    $('nlijst').replaceChildren(...saved.cards.map((c) => {
+      const li = document.createElement('li'), name = document.createElement('input'), del = document.createElement('button');
+      name.value = c.name; name.maxLength = 24; name.setAttribute('aria-label', 'Naam van de kaart');
+      name.onchange = () => { c.name = name.value.trim().slice(0, 24) || c.name; name.value = c.name; keep(); };
+      del.textContent = 'Wis'; del.setAttribute('aria-label', c.name + ' verwijderen');
+      del.onclick = () => { if (del.dataset.sure) { saved.cards = saved.cards.filter((x) => x !== c); keep(); show(); } else { del.dataset.sure = 1; del.textContent = 'Zeker?'; setTimeout(() => { delete del.dataset.sure; del.textContent = 'Wis'; }, 3000); } };
+      li.append(name, del); return li;
+    }));
   }
-  function init(say) {
-    if (!('NDEFReader' in window)) return;
-    tell = say;
-    $('nfc').hidden = false; show();
-    $('nfc').onclick = () => { $('npaneel').hidden = false; $('nmsg').textContent = saved.cards.length ? 'Kaarten: ' + saved.cards.length : 'Nog geen kaart.'; show(); scan().catch(() => note('Zet NFC aan op de gsm en geef toestemming.')); };
-    $('ndicht').onclick = () => { making = 0; step(''); $('npaneel').hidden = true; };
-    $('nbewaar').onclick = () => {
-      const c = $('ncode').value.toUpperCase().replace(/[^0-9A-Z]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1');
-      if (!/^[0-9A-HJKMNP-TV-Z]{16}$/.test(c)) return note('Die code klopt niet. Ze heeft 16 tekens.');
-      saved.code = c; keep(); $('ncode').value = ''; show(); note('Code bewaard. Maak nu een kaart.');
+  function init(o) {
+    tell = o.tell; face = o.face;
+    JefNet.onState((s) => {
+      $('pc').textContent = STATE[s]; $('pc').dataset.s = s; $('nstatus').textContent = STATE[s]; $('nslot').disabled = s !== 'open';
+      $('nlogin').hidden = s !== 'login';
+    });
+    $('pc').onclick = $('nfc').onclick = () => { $('nmsg').textContent = JefNet.code ? '' : 'Voer op je pc jef-nfc koppel uit en tik de code hier in. Dat moet maar een keer.'; open(); if (has && JefNet.code) scan().catch(() => {}); };
+    $('ndicht').onclick = () => { stopAdding(); $('npaneel').hidden = true; };
+    $('tik').onclick = () => { $('tik').hidden = true; if (adding) stopAdding('Gestopt.'); };
+    $('naan').onclick = () => scan().then(() => { $('nmsg').textContent = ''; }, () => {});
+    $('nmaak').onclick = () => { if (adding) { $('tik').hidden = true; stopAdding('Gestopt.'); } else make(); };
+    $('ntoggle').onchange = () => { saved.toggle = $('ntoggle').checked; keep(); };
+    $('nslot').onclick = async () => { $('nmsg').textContent = 'Even geduld…'; const r = await JefUnlock.act('slot'); buzz(r.ok ? 60 : 400); $('nmsg').textContent = r.text; };
+    $('nbewaar').onclick = async () => {
+      const c = JefNet.clean($('ncode').value);
+      if (!c) { $('nmsg').textContent = 'Die code klopt niet. Ze heeft 16 tekens, in groepjes van vier.'; return; }
+      $('ncode').value = ''; $('ncode').blur(); $('nmsg').textContent = 'Je pc zoeken…';
+      if (has) scan().catch(() => {});   // on this tap Chrome may ask for the NFC permission
+      JefNet.setCode(c); show();
+      for (let i = 0; i < 12 && !JefNet.online && JefNet.code === c; i++) { await new Promise((r) => setTimeout(r, 1500)); if (!JefNet.online) await JefNet.ask(); }
+      $('nmsg').textContent = JefNet.online ? 'Gekoppeld! Voeg nu een kaart toe.' : 'Code bewaard, maar je pc antwoordt niet. Staat hij aan, en klopt de code?';
     };
-    $('nmaak').onclick = make;
-    $('nweg').onclick = () => { making = 0; saved = { code: null, cards: [] }; keep(); show(); note('Kaarten en code zijn gewist op deze gsm.'); };
-    if (saved.cards.length) scan().catch(() => {});   // works without a tap once permission was given
+    $('nweg').onclick = () => {
+      const b = $('nweg'); if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Zeker? Tik nog eens'; setTimeout(() => { delete b.dataset.sure; b.textContent = 'Vergeet pc en kaarten'; }, 3000); return; }
+      wipe(); JefUnlock.forget(); JefNet.setCode(null); stopAdding('Koppelcode, kaarten en gezicht zijn gewist op deze gsm.');
+    };
+    for (const id of ['nfc', 'pc']) $(id).hidden = false;
+    show(); auto(); setInterval(auto, 5000); document.addEventListener('visibilitychange', () => {   // a fresh start each time: a reader does not survive NFC being switched off
+      if (stop) { stop.abort(); stop = reader = null; }
+      auto();
+    });
   }
-  // true = this phone takes care of the card, the lamp's reader is not needed
-  // called on the Start tap, so Chrome may ask for NFC permission right away
-  const start = () => { if ('NDEFReader' in window && saved.cards.length) scan().catch(() => {}); };
-  return { init, start, make() { if (!('NDEFReader' in window)) return false; make(); return true; } };
+  const wipe = () => { saved.cards = []; delete saved.code; keep(); };   // cards belong to one pairing
+  return { init, wipe, start() { if (has && JefNet.code) scan().catch(() => {}); }, make() { if (!has) return false; make(); return true; } };
 })();
