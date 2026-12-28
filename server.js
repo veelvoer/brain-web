@@ -485,6 +485,7 @@ async function api(req, res, url) {
   if (route === 'auth-config' && method === 'GET') return sendJson(res, 200, { google: !!(oauth && oauth.googleReady()) });
   if (route === 'logout' && method === 'POST') return sendJson(res, 200, { ok: true }, { 'Set-Cookie': setCookie('', 0) });
   if (route === 'jef/pc' && method === 'POST' && pcLink) return pcLink.pc(req, res);   // the PC has its own token
+  if (route === 'jef/cam' && method === 'POST' && pcLink) return pcLink.cam(req, res);
   if (!isAuthed(req)) throw bad('Not signed in', 401);
   if (route === 'jef' && method === 'POST') { if (!pcLink) throw bad('The robot is not set up on this server.', 503); return pcLink.phone(req, res); }
   if (route === 'me') return sendJson(res, 200, { ok: true });
@@ -496,7 +497,9 @@ async function api(req, res, url) {
 
   if (route === 'webcam' && method === 'POST') {
     if (!ROBOT_SOCKET) throw bad('The robot is not set up on this server.', 503);
-    return sendJson(res, 200, camSignal(await readBody(req, 40000)));
+    const b = await readBody(req, 40000), out = camSignal(b);
+    if (b.me === 'phone' && pcLink) out.pc = pcLink.camPhone(b);   // the paired PC (signed); the other offers come from webcam.html
+    return sendJson(res, 200, out);
   }
 
   if (route === 'tree') {

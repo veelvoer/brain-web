@@ -20,12 +20,20 @@ window.JefNet = (() => {
       const base = await crypto.subtle.digest('SHA-256', enc('jef-gezicht-sleutel:' + code));
       const key = await crypto.subtle.importKey('raw', bytes(await hmac(base, 'jef-net-sleutel:1')), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
       const secret = await crypto.subtle.importKey('raw', bytes(await hmac(base, 'jef-net-geheim:1')), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-      return { key, secret, channel: hex(await crypto.subtle.digest('SHA-256', enc(await hmac(base, 'jef-net-token:1')))) };
+      const cam = await crypto.subtle.importKey('raw', bytes(await hmac(base, 'jef-net-webcam:1')), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+      return { key, secret, cam, channel: hex(await crypto.subtle.digest('SHA-256', enc(await hmac(base, 'jef-net-token:1')))) };
     })());
     return made.get(code);
   }
   const sign = async (k, ...parts) => hex(await crypto.subtle.sign('HMAC', k.key, enc(parts.join('|'))));
   const real = (k, mac, ...parts) => /^[0-9a-f]{64}$/.test(mac || '') && crypto.subtle.verify('HMAC', k.key, bytes(mac), enc(parts.join('|')));
+
+  // Webcam: which PC may watch. Offer and answer are signed (they hold the encryption fingerprints), so nobody can step in between.
+  async function webcam() {
+    if (!codes.length) return null;
+    const k = await keys(codes[0]), own = { key: k.cam };
+    return { channel: k.channel, sign: (...parts) => sign(own, ...parts), real: (mac, ...parts) => real(own, mac, ...parts) };
+  }
 
   // What a command printed is only readable here: the server passes it on encrypted.
   async function decrypt(k, text) {
@@ -149,7 +157,7 @@ window.JefNet = (() => {
   setTimeout(poll, 0);
 
   return {
-    clean, ask, act, command, isCommand, awake, poll, onActions(f) { changed.push(f); },
+    clean, ask, act, command, webcam, isCommand, awake, poll, onActions(f) { changed.push(f); },
     get actions() { return actions; }, get old() { return old; }, get free() { return codes.length && !old ? free : null; }, onState(f) { listeners.push(f); f(state); },
     get state() { return state; }, get code() { return codes[0] || null; },
     get online() { return ['open', 'slot', 'onbekend'].includes(state); },

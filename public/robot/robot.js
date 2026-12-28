@@ -123,19 +123,42 @@ async function pcDo(ids, job) {
 }
 
 // ---------- eyes follow your face (runs on the phone, no picture leaves it) ----------
+const video = document.createElement('video'); video.muted = true; video.playsInline = true;
+let camStream = null, camBusy = null, camTimer = 0, tracking = false;
+// Opens the camera once; the face following, the face check and the webcam share it. Comes back by itself when another app took it.
+function camera() {
+  clearTimeout(camTimer);
+  if (camStream) return Promise.resolve();
+  return camBusy = camBusy || (async () => {
+    const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 640, height: 480 }, audio: false });
+    camStream = s; video.srcObject = s; await video.play().catch(() => {});
+    s.getVideoTracks()[0].addEventListener('ended', () => { if (camStream !== s) return; camStream = null; JefCam.use(null); camAgain(); });
+    JefCam.use(s);
+    if (!tracking) { tracking = true; track().catch(() => { tracking = false; say('De camera start niet, dus ik volg je niet.'); }); }
+  })().finally(() => { camBusy = null; });
+}
+function camAgain() { clearTimeout(camTimer); camTimer = setTimeout(() => { if (running || JefCam.on) camera().catch(camAgain); }, 3000); }
+function camClose() { const s = camStream; camStream = null; JefCam.use(null); if (s) s.getTracks().forEach((t) => t.stop()); }
+if (window.RTCPeerConnection && navigator.mediaDevices) {
+  const no = (e) => { if (e.name === 'NotAllowedError') JefCam.say('sta de camera toe'); else camAgain(); };
+  JefCam.init($('cam'), (on) => { if (on) camera().catch(no); else if (!running) camClose(); });
+  // Switched on earlier: resume at once, without Start, when the camera is already allowed.
+  if (JefCam.on) navigator.permissions.query({ name: 'camera' }).then((p) => p.state === 'granted', () => true).then((ok) => (ok ? camera().catch(no) : JefCam.say('tik op Start')));
+}
 async function follow() {
-  const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 640, height: 480 }, audio: false });
-  const video = document.createElement('video'); video.muted = true; video.playsInline = true; video.srcObject = stream; await video.play();
-  if (window.RTCPeerConnection) JefCam.create($('cam'), stream);
+  await camera();
   JefUnlock.create({
     button: $('gezicht'), video, seen: () => performance.now() - faceAt < 1500, free: () => !card && (state === 'idle' || state === 'listen'),
     hold: (on) => { if (!card) JefBody.hold(on); }, tell: (text, moods) => (state === 'think' || card ? say(text) : notice(text, moods, true)),
   });
+}
+async function track() {
   const bytes = new Int8Array(await (await fetch('facefinder')).arrayBuffer());
   const classify = pico.unpack_cascade(bytes);
   const c = document.createElement('canvas'), x = c.getContext('2d', { willReadFrequently: true });
   const memory = pico.instantiate_detection_memory(5);   // adds up the last frames: steadier, fewer misses
   const tick = () => {
+    if (!camStream || !video.videoWidth) return void setTimeout(tick, 500);
     const vw = video.videoWidth || 4, vh = video.videoHeight || 3, W = Math.max(240, Math.round(180 * vw / vh)), H = Math.round(W * vh / vw);   // wide webcam picture: keep your face as large as before
     c.width = W; c.height = H; x.drawImage(video, 0, 0, W, H);
     const rgba = x.getImageData(0, 0, W, H).data, gray = new Uint8Array(W * H);
@@ -261,7 +284,7 @@ async function start() {
   const ask1 = (c) => md.getUserMedia(c).then((s) => { s.getTracks().forEach((t) => t.stop()); return true; }, () => false);
   say('Sta camera en microfoon toe…');
   const mic = await ask1({ audio: true });
-  const cam = await ask1({ video: { facingMode: 'user' } });
+  const cam = !!camStream || await ask1({ video: { facingMode: 'user' } });
   say('');
   if (cam) follow().catch(() => say('De camera start niet, dus ik volg je niet.'));
   if (!mic) { paused = true; return say('Microfoon geblokkeerd. Tik op het slotje naast het adres, zet Microfoon en Camera op Toestaan en herlaad.'); }

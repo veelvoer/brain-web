@@ -6,6 +6,8 @@
 //          { ..., t: 'lijst' } -> the signed names of the actions this PC allows (never the commands)
 //          { ..., t: 'vrij', cmd, naam?, nonce, mac } -> a signed command the owner approved; { ..., t: 'taak', taak } -> how it went (output encrypted)
 //   PC:    POST /api/jef/pc  Authorization: Bearer <token>, { antwoorden: [...] }  -> { berichten: [...] } (long poll)
+//   webcam: PC POST /api/jef/cam (same token): {} waits until the phone's camera is on -> { aan }; { id, sdp, mac } -> { aan, antwoord, mac }.
+//          The phone's side goes through POST /api/webcam (camPhone). Connection data only, signed by both ends: the video never comes here.
 // kanaal = sha256(token): the signed-in phone registers its PC simply by asking for it.
 const fs = require('fs');
 const path = require('path');
@@ -15,12 +17,13 @@ const HEX32 = /^[0-9a-f]{32}$/, HEX64 = /^[0-9a-f]{64}$/;
 const STATES = ['open', 'slot', 'onbekend'], RESULTS = ['ok', 'fout', 'verlopen', 'wacht', 'onbekend', 'weg', 'slot', 'niets', 'klik', 'bezig', 'nee', 'geenklik', 'tijd', 'uit', 'bezet'];
 const ACTION = /^(open|slot|a:[a-z0-9][a-z0-9-]{0,23})$/;   // a:<name>: the PC looks the name up in its own list
 const COMMAND = /^[ -~\u00c0-\u024f]{1,300}$/, OUTPUT = /^[0-9a-f]{0,16000}$/;
+const okSdp = (x) => typeof x === 'string' && x.length > 0 && x.length < 16000;
 const MAX_CHANNELS = 4, MAX_WAITING = 16;
 
 function createPcLink({ bad, readBody, sendJson, clientIp, stateDir, holdMs = 20000, askMs = 5000, doMs = 14000 }) {
   const file = stateDir && path.join(stateDir, 'pclink.json');
   const channels = new Map();   // kanaal -> { seen, poll, queue, waiting }, most recently used last
-  const add = (k) => { const c = { seen: 0, poll: null, queue: [], waiting: new Map() }; channels.set(k, c); return c; };
+  const add = (k) => { const c = { seen: 0, poll: null, queue: [], waiting: new Map(), cam: { phoneAt: 0, offer: null, wait: null } }; channels.set(k, c); return c; };
   if (file) try { for (const k of JSON.parse(fs.readFileSync(file, 'utf8')).slice(-MAX_CHANNELS)) if (HEX64.test(k)) add(k); } catch (e) { if (e.code !== 'ENOENT') console.error('pclink.json:', e.message); }
   const save = () => { if (file) fs.promises.writeFile(file, JSON.stringify([...channels.keys()]), { mode: 0o600 }).catch((e) => console.error('pclink.json:', e.message)); };
 
@@ -56,7 +59,7 @@ function createPcLink({ bad, readBody, sendJson, clientIp, stateDir, holdMs = 20
     if (c) { channels.delete(b.kanaal); channels.set(b.kanaal, c); }
     else {
       c = add(b.kanaal);
-      while (channels.size > MAX_CHANNELS) { const [k, old] = channels.entries().next().value; endPoll(old, 401, { error: 'Not paired' }); channels.delete(k); }
+      while (channels.size > MAX_CHANNELS) { const [k, old] = channels.entries().next().value; endPoll(old, 401, { error: 'Not paired' }); endCam(old, 401, { error: 'Not paired' }); channels.delete(k); }
       save();
     }
     if (!here(c)) return sendJson(res, 200, { offline: true });
@@ -76,10 +79,45 @@ function createPcLink({ bad, readBody, sendJson, clientIp, stateDir, holdMs = 20
     sendJson(res, 200, answer || { offline: true });
   }
 
-  async function pc(req, res) {
+  function paired(req) {
     const token = /^Bearer ([0-9a-f]{64})$/.exec(req.headers.authorization || '');
     const c = token && channels.get(crypto.createHash('sha256').update(token[1]).digest('hex'));   // a lookup by hash leaks nothing useful in its timing
     if (!c) { limit('pc ' + clientIp(req), 40); throw bad('Not paired', 401); }
+    return c;
+  }
+
+  // ---------- phone as webcam: passes one signed offer from the PC and one signed answer from the phone ----------
+  function endCam(c, status, body) {
+    const w = c.cam.wait; if (!w) return;
+    c.cam.wait = null; clearTimeout(w.timer); if (!w.res.destroyed) sendJson(w.res, status, body);
+  }
+  const camOn = (c) => Date.now() - c.cam.phoneAt < 8000;
+  // Called with the phone's (signed-in) POST /api/webcam. Returns the PC's open offer, or null.
+  function camPhone(b) {
+    const c = HEX64.test(b.kanaal) && channels.get(b.kanaal); if (!c) return null;
+    const m = c.cam;
+    if (!b.on) { m.phoneAt = 0; m.offer = null; endCam(c, 200, { aan: false }); return null; }
+    m.phoneAt = Date.now();
+    if (m.offer && m.offer.id === b.id && okSdp(b.answer) && HEX64.test(b.mac)) { m.offer = null; endCam(c, 200, { aan: true, antwoord: b.answer, mac: b.mac }); }
+    else if (m.wait && !m.wait.offer) endCam(c, 200, { aan: true });
+    if (m.offer && Date.now() - m.offer.at > 20000) m.offer = null;
+    return m.offer && { id: m.offer.id, sdp: m.offer.sdp, mac: m.offer.mac };
+  }
+  async function cam(req, res) {
+    const c = paired(req), m = c.cam;
+    limit(m, 120);
+    const b = await readBody(req, 20000), offer = b.sdp !== undefined;
+    if (offer && !(HEX32.test(b.id) && okSdp(b.sdp) && HEX64.test(b.mac))) throw bad('Bad request');
+    endCam(c, 409, { error: 'Another connection took over' });
+    m.offer = offer ? { id: b.id, sdp: b.sdp, mac: b.mac, at: Date.now() } : null;
+    if (!offer && camOn(c)) return sendJson(res, 200, { aan: true });
+    if (res.destroyed) return;
+    const w = m.wait = { res, offer, timer: setTimeout(() => { m.offer = null; endCam(c, 200, { aan: camOn(c) }); }, offer ? 10000 : holdMs) };
+    res.on('close', () => { if (m.wait === w) { clearTimeout(w.timer); m.wait = null; m.offer = null; } });
+  }
+
+  async function pc(req, res) {
+    const c = paired(req);
     limit(c, 900);
     const b = await readBody(req, 40000);
     for (const a of (Array.isArray(b.antwoorden) ? b.antwoorden : []).slice(0, MAX_WAITING)) {
@@ -98,7 +136,7 @@ function createPcLink({ bad, readBody, sendJson, clientIp, stateDir, holdMs = 20
     res.on('close', () => { if (c.poll === p) { clearTimeout(p.timer); c.poll = null; c.seen = 0; } });
     flush(c);
   }
-  const close = () => { for (const c of channels.values()) endPoll(c, 503, { error: 'Restarting' }); };
-  return { phone, pc, close };
+  const close = () => { for (const c of channels.values()) { endPoll(c, 503, { error: 'Restarting' }); endCam(c, 503, { error: 'Restarting' }); } };
+  return { phone, pc, cam, camPhone, close };
 }
 module.exports = { createPcLink };

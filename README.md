@@ -39,14 +39,12 @@ It pulls the newest version, checks the files, and restarts the service. If you 
 - Notes are plain markdown files; nothing is stored in a database.
 
 ## Phone as webcam (robot page)
-Only when the optional robot page is set up (`ROBOT_SOCKET`). The phone sends its camera picture (no sound) straight to the PC over the local network with WebRTC; face following keeps running.
+Only when the optional robot page is set up (`ROBOT_SOCKET`). The phone sends its camera picture (no sound) straight to the PC over the local network with WebRTC; face following keeps running. The switch "Webcam naar pc" is off by default; once on, it resumes every time the page runs, and a red label shows while it is on.
 
-1. PC, OBS Studio: add a Browser source with URL `https://<your-site>/robot/webcam.html`, 1280x720. Add `?vul` to the URL to fill the window (crops the picture).
-2. First time: right-click the source, choose Interact, and sign in with your brain password. OBS keeps the session for 30 days.
-3. Phone: open `/robot/`, tap Start, then "Webcam naar pc". A red label shows while it is on; tap it again to stop. It is always off after loading the page.
-4. OBS: Start Virtual Camera, then pick "OBS Virtual Camera" in your meeting app.
+- **Paired PC (no window, no OBS):** a daemon on the PC (not in this repo) fetches connection data with its own token (`POST /api/jef/cam`), receives the picture and writes it to a v4l2loopback camera. Offer and answer, including the encryption fingerprints, are signed with a key from the pairing code. Once a PC is paired, the phone answers only that PC.
+- **Not paired:** `https://<your-site>/robot/webcam.html` shows the picture, for example as an OBS browser source (1280x720; `?vul` fills the window). Sign in there with your brain password.
 
-The server only passes on the connection data, and only to signed-in browsers; the video never goes through it. There is no STUN or TURN server, so phone and PC must be on the same network (guest Wi-Fi often blocks this).
+The server only passes on the connection data; the video never goes through it. There is no STUN or TURN server, so phone and PC must be on the same network (guest Wi-Fi often blocks this).
 
 ## Security
 
