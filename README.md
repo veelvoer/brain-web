@@ -55,3 +55,6 @@ Your password and session secret live only in the environment file, never in thi
 ## License
 
 MIT
+
+## Face unlock (robot page)
+Optional and off by default. The phone recognises your face in the browser ([face-api](https://github.com/vladmandic/face-api) 1.7.15, MIT, self-hosted in `public/robot/gezicht/`, loaded only when used) and answers a one-time challenge from the PC over the lamp. Face samples and the pairing code stay in that browser's localStorage; nothing goes to the server. It needs the lamp firmware and PC daemon, which are not in this repo.

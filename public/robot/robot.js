@@ -65,6 +65,7 @@ function cardStart() {
   JefBody.send('W').catch(() => { if (card) cardStop('Ik kan mijn lamp niet bereiken. Er is geen kaart gemaakt.', ['verdrietig']); });
 }
 JefBody.onEvent = (line) => {
+  if (JefUnlock.event(line)) return;
   if (line === 'WEG') { if (card) cardStop('Ik ben de verbinding met mijn lamp kwijt. Probeer het zo nog eens.', ['geschokt']); return; }
   const m = /^NFC (wacht|klaar|fout|timeout|kaart)\b ?(.*)$/.exec(line);
   if (!m) return;
@@ -78,9 +79,13 @@ JefBody.onEvent = (line) => {
 
 // ---------- eyes follow your face (runs on the phone, no picture leaves it) ----------
 async function follow() {
-  const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 320, height: 240 }, audio: false });
+  const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 640, height: 480 }, audio: false });
   const video = document.createElement('video'); video.muted = true; video.playsInline = true; video.srcObject = stream; await video.play();
   if (window.RTCPeerConnection) JefCam.create($('cam'), stream);
+  JefUnlock.create({
+    button: $('gezicht'), video, seen: () => performance.now() - faceAt < 1500, free: () => !card && (state === 'idle' || state === 'listen'),
+    hold: (on) => { if (!card) JefBody.hold(on); }, tell: (text, moods) => (state === 'think' || card ? say(text) : notice(text, moods, true)),
+  });
   const bytes = new Int8Array(await (await fetch('facefinder')).arrayBuffer());
   const classify = pico.unpack_cascade(bytes);
   const c = document.createElement('canvas'), x = c.getContext('2d', { willReadFrequently: true });
@@ -94,7 +99,7 @@ async function follow() {
     dets = pico.cluster_detections(memory(dets), 0.2).filter((q) => q[3] > 40).sort((a, b) => b[2] - a[2]);
     // the camera image is not mirrored, so flip x: the eyes move towards where you are
     if (dets.length) { const [r, col] = dets[0]; face = { x: -(col / W - 0.5) * 2, y: (r / H - 0.5) * 2 }; faceAt = performance.now(); }
-    setTimeout(tick, 120);
+    setTimeout(tick, JefUnlock.busy ? 600 : 120);   // the recognising needs the phone's speed
   };
   tick();
 }
@@ -155,9 +160,9 @@ function voice(text) {
 async function greet(text) { speak(text, await voice(text)); }
 // He speaks up by himself (news from the lamp); newer news replaces older.
 let noticeId = 0;
-async function notice(text, moods) {
+async function notice(text, moods, aside) {
   const id = ++noticeId, last = history[history.length - 1];
-  if (last && !last.me && text !== CARD_HOLD) last.t += ` (Lampmelding: ${text})`;   // so he knows how it ended
+  if (!aside && last && !last.me && text !== CARD_HOLD) last.t += ` (Lampmelding: ${text})`;   // so he knows how it ended
   if (rec) { rec.onend = null; rec.abort(); rec = null; }
   hush(); state = 'talk'; say(text);
   const audio = await voice(text);

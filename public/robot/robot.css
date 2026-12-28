@@ -17,3 +17,13 @@ button:active{background:#2a2d33}
 #cam[hidden] { display: none; }
 #cam.on { color: #fff; background: #7a1616; border-color: #ff5a4a; }
 #cam.on::before { content: '\25CF'; color: #ff5a4a; margin-right: 8px; }
+#gezicht { position: fixed; top: calc(12px + env(safe-area-inset-top)); left: calc(12px + env(safe-area-inset-left)); font-size: 14px; padding: 8px 16px; color: #8aa; background: transparent; border-color: #355; }
+#gezicht[hidden] { display: none; }
+#gezicht.on::before { content: '\2713'; margin-right: 6px; }
+#gpaneel { position: fixed; left: 50%; bottom: 0; transform: translateX(-50%); box-sizing: border-box; width: min(100%, 420px); max-height: 62%; overflow: auto; padding: 16px 20px calc(16px + env(safe-area-inset-bottom)); background: #111316; border: 1px solid #3a3d44; border-radius: 20px 20px 0 0; display: flex; flex-direction: column; gap: 10px; text-align: center; }
+#gpaneel[hidden], #gpaneel [hidden] { display: none; }
+#gpaneel h2 { margin: 0; font-size: 18px; }
+#gpaneel p { margin: 0; }
+#gcodebox { display: flex; flex-direction: column; gap: 10px; }
+#gcode { font: 18px ui-monospace, monospace; text-align: center; text-transform: uppercase; color: #dde3e8; background: #000; border: 1px solid #3a3d44; border-radius: 12px; padding: 12px; min-width: 0; }
+#gpaneel .klein { font-size: 13px; color: #8b949c; }

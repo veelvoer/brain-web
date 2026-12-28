@@ -42,7 +42,7 @@ window.JefCam = (() => {
     function start() { run = Date.now(); size(1280, 720, 30); show(); poll(run); }
     function stop(note) {
       run = 0; for (const id of [...peers.keys()]) drop(id);
-      post({ me: 'phone', on: false }).catch(() => {}); size(320, 240, 30); show(note);
+      post({ me: 'phone', on: false }).catch(() => {}); size(640, 480, 30); show(note);
     }
     button.onclick = () => (run ? stop() : start());
     track.addEventListener('ended', () => { if (run) stop('Camera gestopt'); });

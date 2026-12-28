@@ -4,11 +4,25 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#000000">
 <title>Jefke</title>
-<link rel="stylesheet" href="robot.css?v=5">
+<link rel="stylesheet" href="robot.css?v=6">
 <canvas id="c" aria-label="Gezicht van Jef"></canvas>
 <p id="txt" role="status"></p>
 <button id="cam" hidden aria-pressed="false">Webcam naar pc</button>
+<button id="gezicht" hidden>Gezicht ontgrendelen</button>
 <button id="lampnu" hidden>Verbind mijn lamp</button>
+<div id="gpaneel" role="dialog" aria-label="Gezicht ontgrendelen" hidden>
+  <h2>Gezicht ontgrendelen</h2>
+  <p id="gmsg" role="status"></p>
+  <div id="gcodebox">
+    <input id="gcode" aria-label="Koppelcode" placeholder="XXXX-XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="24">
+    <button id="gleer">Leer mijn gezicht</button>
+  </div>
+  <button id="gtest" hidden>Probeer nu</button>
+  <button id="gaan" hidden>Zet uit</button>
+  <button id="gweg" hidden>Vergeet mijn gezicht</button>
+  <button id="gdicht">Sluit</button>
+  <p class="klein">Je gezicht en de code blijven op deze gsm. Handig, maar minder veilig dan je wachtwoord.</p>
+</div>
 <div id="start">
   <h1>Jefke</h1>
   <button id="go">Start</button>
@@ -18,6 +32,7 @@
 <script src="pico.js?v=1"></script>
 <script src="face.js?v=1"></script>
 <script src="motion.js?v=3"></script>
-<script src="webcam.js?v=1"></script>
-<script src="robot.js?v=10"></script>
+<script src="webcam.js?v=2"></script>
+<script src="unlock.js?v=1"></script>
+<script src="robot.js?v=11"></script>
 </html>
