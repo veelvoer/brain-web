@@ -44,13 +44,22 @@ window.JefNfc = (() => {
         saved.cards = [...saved.cards, await hash(token)].slice(-5); keep(); last = performance.now();
         step('Klaar: kaart geschreven en opgeslagen.', 8000);
         note('Gelukt, je kaart is klaar! Haal ze weg en hou ze er opnieuw tegen om ze te gebruiken.', ['heelblij']);
-      } catch (e) { step('Schrijven mislukt: ' + (e.name || 'fout'), 15000); note('Schrijven is niet gelukt. Vraag het opnieuw en hou de kaart stil.', ['verdrietig']); }
+      } catch (e) {
+        // card that cannot be written (e.g. MIFARE Classic): remember its number instead
+        if (ev.serialNumber) {
+          saved.cards = [...saved.cards, await hash('ID:' + ev.serialNumber)].slice(-5); keep(); last = performance.now();
+          step('Klaar: op deze kaart kan ik niet schrijven, ik onthoud haar nummer.', 10000);
+          note('Gelukt! Ik onthoud het nummer van deze kaart. Haal ze weg en hou ze er opnieuw tegen.', ['heelblij']);
+          return show();
+        }
+        step('Schrijven mislukt: ' + (e.name || 'fout'), 15000); note('Schrijven is niet gelukt. Vraag het opnieuw en hou de kaart stil.', ['verdrietig']); }
       return show();
     }
     if (performance.now() - last < 4000) return;
-    for (const rec of ev.message.records) {
-      if (rec.recordType !== 'text') continue;
-      if (!saved.cards.includes(await hash(new TextDecoder(rec.encoding || 'utf-8').decode(rec.data)))) continue;
+    const seen = ev.message.records.filter((r) => r.recordType === 'text').map((r) => new TextDecoder(r.encoding || 'utf-8').decode(r.data));
+    if (ev.serialNumber) seen.push('ID:' + ev.serialNumber);
+    for (const value of seen) {
+      if (!saved.cards.includes(await hash(value))) continue;
       last = performance.now();
       for (let i = 0; i < 20 && !JefBody.connected; i++) await new Promise((r) => setTimeout(r, 500));   // it may just be reconnecting
       if (!JefBody.connected) return note('Ik ken je kaart, maar verbind eerst mijn lamp.', ['verlegen']);
