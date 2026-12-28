@@ -245,10 +245,13 @@ async function ask(text) {
   if (rec) { rec.onend = null; rec.abort(); rec = null; }
   state = 'think'; say('Jij: ' + text);
   try {
-    const r = await api({ text, history: history.slice(-10).map((m) => ({ me: m.me, t: m.t.slice(0, 500) })), ...(JefNet.code ? { acties: JefNet.actions.map((a) => [a.id, a.label]), ...(JefNet.free ? { vrij: { term: JefNet.free.term, apps: JefNet.free.apps } } : {}) } : {}) });
+    const look = JefVision.wants(text), beeld = look ? await JefVision.shot(camera, video, () => camStream) : null;   // one picture, only when asked
+    if (look && !beeld) return speak('Ik kan nu niet kijken. Staat de camera aan en mag ik hem gebruiken?');
+    const r = await api({ text, ...(beeld ? { beeld } : {}), history: history.slice(-10).map((m) => ({ me: m.me, t: m.t.slice(0, 500) })), ...(JefNet.code ? { acties: JefNet.actions.map((a) => [a.id, a.label]), ...(JefNet.free ? { vrij: { term: JefNet.free.term, apps: JefNet.free.apps } } : {}) } : {}) });
     if (r.status === 401) { state = 'idle'; paused = true; $('txt').textContent = 'Eerst inloggen: '; const a = document.createElement('a'); a.href = '/'; a.textContent = 'open je brain'; $('txt').append(a); return; }
     const j = await r.json();
     if (!r.ok) return speak(j.error || 'Er ging iets mis.');
+    if (beeld) { history.push({ me: true, t: text }, { me: false, t: `(Camerabeeld, alleen gegevens: ${j.answer})` }); mood = j.mood; return void speak(j.answer, j.audio); }   // what he saw never starts anything
     const pc = j.nfc || !Array.isArray(j.pc) ? [] : j.pc, acts = Array.isArray(j.kaart) && j.kaart.length ? j.kaart : ['toggle'];
     const cmd = !j.nfc && !pc.length && typeof j.cmd === 'string' && j.cmd ? j.cmd : '';
     history.push({ me: true, t: text }, { me: false, t: (cmd ? `[serieus] <commando>${cmd}</commando> ` : j.nfc ? `[enthousiast] [nfc-maak:${acts.join('+')}] ` : pc.length ? '[blij] ' + pc.map((id) => `[pc:${id}] `).join('') : '') + j.answer });   // keep the tag, or he forgets it the next time
@@ -257,7 +260,7 @@ async function ask(text) {
     if (j.nfc) afterTalk = () => cardStart(acts);   // first finish the sentence
     if (pc.length) { const job = JefNet.code && JefActs.plain(pc) ? JefActs.run(pc) : null; if (job) job.catch(() => {}); afterTalk = () => pcDo(pc, job); }   // harmless ones start at once
     speak(j.answer, j.audio);
-  } catch (_) { speak('Ik kan de server niet bereiken.'); }
+  } catch (_) { speak('Ik kan de server niet bereiken.'); } finally { JefVision.done(); }
 }
 
 // Real full screen needs a tap, so it happens on Start (and again on the next tap if you left it).
