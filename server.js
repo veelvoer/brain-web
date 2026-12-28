@@ -490,7 +490,7 @@ async function api(req, res, url) {
   if (route === 'me') return sendJson(res, 200, { ok: true });
   if (route === 'robot' && method === 'POST') {
     if (!ROBOT_SOCKET) throw bad('The robot is not set up on this server.', 503);
-    const [status, out] = await askRobot(await readBody(req, 8000)).catch(() => { throw bad('The robot brain is not running.', 502); });
+    const [status, out] = await askRobot(await readBody(req, 16000)).catch(() => { throw bad('The robot brain is not running.', 502); });
     return sendJson(res, status, out);
   }
 

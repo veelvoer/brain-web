@@ -37,9 +37,11 @@ button:active{background:#2a2d33}
 #nstatus { font-weight: 600; }
 #nbox { display: flex; flex-direction: column; gap: 10px; }
 #nbox label { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 44px; font-size: 15px; }
-#nbox label input { width: 22px; height: 22px; flex: none; }
 #nlijst { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-#nlijst li { display: flex; gap: 8px; }
+#nlijst li, #nlijst .doet { display: flex; flex-direction: column; gap: 6px; }
+#nlijst li { padding-bottom: 10px; border-bottom: 1px solid #2a2d33; }
+#nlijst li > div:first-child { display: flex; gap: 8px; }
+#npaneel select { flex: 1; min-width: 0; width: 100%; box-sizing: border-box; min-height: 44px; font: inherit; font-size: 15px; color: #dde3e8; background: #000; border: 1px solid #3a3d44; border-radius: 12px; padding: 8px 12px; }
 #nlijst input { flex: 1; min-width: 0; font: inherit; color: #dde3e8; background: #000; border: 1px solid #3a3d44; border-radius: 12px; padding: 10px 14px; }
 #nlijst button { padding: 8px 16px; }
 button:disabled { opacity: .45; }

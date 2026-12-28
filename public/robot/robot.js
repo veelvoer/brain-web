@@ -38,7 +38,7 @@ if (navigator.bluetooth) {
   JefBody.auto().catch(() => {});
   $('lampnu').onclick = () => {
     $('lampnu').textContent = 'Verbinden…';
-    JefBody.connect().then(() => { $('lampnu').hidden = true; if (performance.now() < cardWanted) cardStart(); }, () => { $('lampnu').textContent = 'Niet gelukt, probeer opnieuw'; });
+    JefBody.connect().then(() => { $('lampnu').hidden = true; if (performance.now() < cardWanted) cardStart(cardActs); }, () => { $('lampnu').textContent = 'Niet gelukt, probeer opnieuw'; });
   };
   $('lamp').onclick = () => JefBody.connect().then(() => { $('lamp').textContent = 'Lamp verbonden'; }, () => { $('lamp').textContent = 'Niet gelukt, probeer opnieuw'; });
 }
@@ -46,17 +46,18 @@ if (navigator.bluetooth) {
 // ---------- making an NFC card: the lamp does the work, the page only passes messages on and talks ----------
 // Lamp: "W" = make a card, "W0" = stop. It answers "NFC wacht", "NFC klaar", "NFC fout <reason>", "NFC timeout"; "NFC kaart" = a card was tapped.
 const CARD_HOLD = 'Hou de kaart er maar tegen, en hou ze stil.', CARD_DONE = 'Gelukt, je kaart is klaar! Hou ze er nog eens tegen om ze te gebruiken.';
-let card = null, cardTimer = 0, cardWanted = 0;   // card: null | 'start' | 'wacht'
+let card = null, cardTimer = 0, cardWanted = 0, cardActs = ['toggle'];   // card: null | 'start' | 'wacht'
 function cardWatch(ms, text) { clearTimeout(cardTimer); cardTimer = setTimeout(() => cardStop(text, ['verward'], true), ms); }
 function cardStop(text, moods, tell) {
   card = null; clearTimeout(cardTimer); JefBody.hold(false);
   if (tell) JefBody.send('W0').catch(() => {});
   if (text) notice(text, moods);
 }
-function cardStart() {
+function cardStart(acts) {
   if (card) return;
-  cardWanted = 0;
-  if (JefNfc.make()) return;   // the phone has its own NFC reader
+  cardWanted = 0; cardActs = acts;
+  if (JefNfc.make(acts)) return;   // the phone has its own NFC reader
+  if (acts.some((a) => a !== 'unlock' && a !== 'toggle')) return notice('Mijn lamp kan alleen een kaart maken die je pc opent. Open mij in Chrome op een gsm met NFC.', ['teleurgesteld']);
   if (!navigator.bluetooth) return notice('Deze browser heeft geen Bluetooth. Open mij in Chrome, dan kan ik een kaart maken.', ['teleurgesteld']);
   if (!JefBody.connected) {
     cardWanted = performance.now() + 120000; $('lampnu').textContent = 'Verbind mijn lamp'; $('lampnu').hidden = false;
@@ -78,6 +79,27 @@ JefBody.onEvent = (line) => {
   else if (m[1] === 'timeout') cardStop('Ik heb geen kaart gezien. Vraag het gerust opnieuw.', ['teleurgesteld']);
   else { const why = m[2].replace(/[^\p{L}\p{N} ,.-]/gu, ' ').trim().slice(0, 60); cardStop('De kaart maken is niet gelukt' + (why ? ': ' + why : '') + '. Vraag het gerust opnieuw.', ['verdrietig']); }
 };
+
+// ---------- the PC does something you asked for: he tells what the PC answered ----------
+let pcBusy = false, answerYes = null;
+function confirm_(question) {
+  return new Promise((done) => {
+    const timer = setTimeout(() => answerYes && answerYes(false), 25000);
+    answerYes = (v) => { clearTimeout(timer); answerYes = null; done(v); };
+    notice(question, ['serieus'], true);
+  });
+}
+const isYes = (t) => /^\s*(ja|jawel|jazeker|zeker|doe maar|oké|oke|ok|akkoord|graag|yes)(?!\p{L})/iu.test(t) && !/(?<!\p{L})(nee|niet|stop|wacht)(?!\p{L})/iu.test(t);
+const wantsStop = (t) => /\b(stop|stoppen|annuleer|annuleren|laat maar|niet meer)\b/i.test(t);
+async function pcDo(ids, job) {
+  if (pcBusy) return;
+  pcBusy = true;
+  try {
+    if (!job) { state = 'idle'; setTimeout(listen, 300); }   // he must hear your yes or stop
+    const r = await (job || JefActs.voice(ids, confirm_));
+    notice(r.text, r.ok ? ['blij'] : r.calm ? ['neutraal'] : ['verward']);
+  } catch (e) { notice('Dat ging mis: ' + e.message, ['verward']); } finally { pcBusy = false; }
+}
 
 // ---------- eyes follow your face (runs on the phone, no picture leaves it) ----------
 async function follow() {
@@ -118,7 +140,9 @@ function listen() {
     else if (e.error === 'network') { paused = true; say('Spraakherkenning heeft geen verbinding. Tik om opnieuw te proberen.'); }
   };
   rec.onend = () => { rec = null; state = 'idle';
-    if (card && heard) { if (/\b(stop|stoppen|annuleer|annuleren|laat maar|niet meer)\b/i.test(heard)) return cardStop('Oké, ik stop ermee.', ['neutraal'], true); heard = ''; }   // busy with a card: only stop counts
+    if (card && heard) { if (wantsStop(heard)) return cardStop('Oké, ik stop ermee.', ['neutraal'], true); heard = ''; }   // busy with a card: only stop counts
+    if (answerYes && heard) { answerYes(isYes(heard)); heard = ''; }
+    else if (pcBusy && heard) { if (wantsStop(heard)) JefUnlock.cancel(); heard = ''; }
     if (heard) ask(heard); else setTimeout(listen, 400); };
   state = 'listen';
   try { rec.start(); } catch (_) { state = 'idle'; }
@@ -177,13 +201,15 @@ async function ask(text) {
   if (rec) { rec.onend = null; rec.abort(); rec = null; }
   state = 'think'; say('Jij: ' + text);
   try {
-    const r = await api({ text, history: history.slice(-10).map((m) => ({ me: m.me, t: m.t.slice(0, 500) })) });
+    const r = await api({ text, history: history.slice(-10).map((m) => ({ me: m.me, t: m.t.slice(0, 500) })), ...(JefNet.code ? { acties: JefNet.actions.map((a) => [a.id, a.label]) } : {}) });
     if (r.status === 401) { state = 'idle'; paused = true; $('txt').textContent = 'Eerst inloggen: '; const a = document.createElement('a'); a.href = '/'; a.textContent = 'open je brain'; $('txt').append(a); return; }
     const j = await r.json();
     if (!r.ok) return speak(j.error || 'Er ging iets mis.');
-    history.push({ me: true, t: text }, { me: false, t: (j.nfc ? '[enthousiast] [nfc-maak] ' : '') + j.answer });   // keep the tag, or he forgets it the next time
+    const pc = j.nfc || !Array.isArray(j.pc) ? [] : j.pc, acts = Array.isArray(j.kaart) && j.kaart.length ? j.kaart : ['toggle'];
+    history.push({ me: true, t: text }, { me: false, t: (j.nfc ? `[enthousiast] [nfc-maak:${acts.join('+')}] ` : pc.length ? '[blij] ' + pc.map((id) => `[pc:${id}] `).join('') : '') + j.answer });   // keep the tag, or he forgets it the next time
     mood = j.mood && j.mood.length ? j.mood : ['blij'];
-    if (j.nfc) afterTalk = cardStart;   // first finish the sentence
+    if (j.nfc) afterTalk = () => cardStart(acts);   // first finish the sentence
+    if (pc.length) { const job = JefNet.code && JefActs.plain(pc) ? JefActs.run(pc) : null; if (job) job.catch(() => {}); afterTalk = () => pcDo(pc, job); }   // harmless ones start at once
     speak(j.answer, j.audio);
   } catch (_) { speak('Ik kan de server niet bereiken.'); }
 }
@@ -223,6 +249,8 @@ cv.addEventListener('click', () => {
   if (state === 'talk') { hush(); noticeId++; state = 'idle'; paused = false; return void talked(); }
   paused = !paused;
   if (paused && rec) rec.abort();
+  if (paused && answerYes) answerYes(false);
+  if (paused && pcBusy) JefUnlock.cancel();
   if (paused && card) cardStop('', null, true);
   say(paused ? 'Gepauzeerd. Tik om verder te gaan.' : '');
   if (!paused) listen();

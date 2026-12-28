@@ -26,6 +26,22 @@ window.JefNet = (() => {
   const sign = async (k, ...parts) => hex(await crypto.subtle.sign('HMAC', k.key, enc(parts.join('|'))));
   const real = (k, mac, ...parts) => /^[0-9a-f]{64}$/.test(mac || '') && crypto.subtle.verify('HMAC', k.key, bytes(mac), enc(parts.join('|')));
 
+  // ---------- what the PC allows: names only, the commands stay there (acties.ini) ----------
+  // flags: b = ask for a spoken yes first, g = can open the PC, so by voice only after the face check
+  const BASIC = [['lock', 'Pc op slot', ''], ['unlock', 'Pc openen', 'g'], ['toggle', 'Pc op slot of open', 'g']], LIST = 'jef-acties';
+  const tidy = (l) => (Array.isArray(l) ? l : []).filter((a) => Array.isArray(a) && /^[a-z0-9][a-z0-9-]{0,23}$/.test(a[0])).slice(0, 40).map(([id, label, flags]) => ({ id, label: String(label || id).slice(0, 40), flags: String(flags) }));
+  let actions = tidy(stored(LIST).lijst), have = '', old = false, fetching = false, changed = [];
+  if (!actions.length) actions = tidy(BASIC);
+  function setActions(l) { const n = tidy(l); if (JSON.stringify(n) === JSON.stringify(actions)) return; actions = n; for (const f of changed) f(); }
+  async function fetchList(code, k, stamp) {
+    if (fetching) return; fetching = true;
+    try {
+      const id = random(), a = await post({ kanaal: k.channel, id, t: 'lijst' }, 8000);
+      if (!a || typeof a.lijst !== 'string' || code !== codes[0] || !(await real(k, a.mac, 'pc', 'lijst', id, a.lijst))) return;
+      setActions(JSON.parse(a.lijst)); have = stamp; localStorage.setItem(LIST, JSON.stringify({ lijst: JSON.parse(a.lijst) }));
+    } catch (_) {} finally { fetching = false; }
+  }
+
   // ---------- questions to the PC ----------
   // state: geen (not paired) | laden | login | weg (no internet) | offline (PC) | open | slot | onbekend
   let state = codes.length ? 'laden' : 'geen', listeners = [];
@@ -49,11 +65,14 @@ window.JefNet = (() => {
     if (!a) { if (state === 'offline' && codes.length > 1) codes.push(codes.shift()); return null; }
     if (!(await real(k, a.mac, 'pc', 'vraag', id, a.toestand, a.nonce))) { set('offline'); return null; }
     if (codes.length > 1) { codes = [code]; keep(); }
+    const before = old; old = !a.l;   // a PC with the previous version has no list
+    if (old) { have = ''; setActions(BASIC); if (!before) for (const f of changed) f(); } else if (a.l !== have) fetchList(code, k, a.l);
     set(a.toestand);
     return { state: a.toestand, nonce: a.nonce, k };
   }
   let acting = 0;
-  // want: 'open' | 'slot' | 'wissel' (the other one). -> { result: ok|fout|verlopen|wacht|onbekend, did } or null when the PC cannot be reached.
+  // want: 'open' | 'slot' | 'wissel' (the other one) | 'a:<name>' (an action from the PC's list).
+  // -> { result: ok|fout|verlopen|wacht|onbekend|weg|slot|niets|oud|stil, did } or null when the PC cannot be reached. stil = sent, but no answer came back.
   async function act(want) {
     acting++;
     try {
@@ -62,9 +81,11 @@ window.JefNet = (() => {
         if (!now && ['offline', 'weg'].includes(state)) { await new Promise((r) => setTimeout(r, 1200)); now = await ask(); }   // it may just be reconnecting
         if (!now) return null;
         const did = want === 'wissel' ? (now.state === 'open' ? 'slot' : 'open') : want;
+        const own = did.startsWith('a:');
+        if (own && old) return { result: 'oud', did };
         if (now.state === did) return { result: 'ok', did, already: true };
         const id = random(), a = await post({ kanaal: now.k.channel, id, t: 'doe', actie: did, nonce: now.nonce, mac: await sign(now.k, 'gsm', 'doe', id, did, now.nonce) }, 17000);
-        if (!a || !(await real(now.k, a.mac, 'pc', 'doe', id, a.uitslag, a.toestand))) return null;
+        if (!a || !(await real(now.k, a.mac, 'pc', 'doe', id, a.uitslag, a.toestand))) return own ? { result: 'stil', did } : null;
         set(a.toestand);
         if (a.uitslag !== 'verlopen' || i) return { result: a.uitslag, did };
       }
@@ -91,9 +112,10 @@ window.JefNet = (() => {
   setTimeout(poll, 0);
 
   return {
-    clean, ask, act, awake, poll, onState(f) { listeners.push(f); f(state); },
+    clean, ask, act, awake, poll, onActions(f) { changed.push(f); },
+    get actions() { return actions; }, get old() { return old; }, onState(f) { listeners.push(f); f(state); },
     get state() { return state; }, get code() { return codes[0] || null; },
     get online() { return ['open', 'slot', 'onbekend'].includes(state); },
-    setCode(c) { codes = c ? [c] : []; keep(); set(c ? 'laden' : 'geen'); return c ? ask() : null; },
+    setCode(c) { codes = c ? [c] : []; keep(); have = ''; old = false; localStorage.removeItem(LIST); setActions(BASIC); set(c ? 'laden' : 'geen'); return c ? ask() : null; },
   };
 })();

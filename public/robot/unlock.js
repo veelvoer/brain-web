@@ -105,7 +105,18 @@ window.JefUnlock = (() => {
     const a = await request('F?', 6000);
     return isNonce(a) ? 'slot' : a;
   }
-  const RESULT = { ok: 'Hoi, je pc is open.', open: 'Je pc is niet vergrendeld.', geen: 'Je pc is nog niet gekoppeld. Voer daar jef-nfc koppel uit.', wacht: 'Je pc laat even niemand toe. Wacht een minuut.', fout: 'Je pc weigert. Klopt de koppelcode nog?', onbekend: 'Je pc weet niet of het scherm op slot is.' };
+  // Is this really you? For spoken requests that can open the PC.
+  async function verify() {
+    if (!opt) return { ok: false, text: 'Zonder camera zie ik niet wie je bent, dus ik open je pc niet.' };
+    if (!mine()) return { ok: false, text: 'Daarvoor moet ik je gezicht kennen. Tik eerst op Gezicht ontgrendelen.' };
+    if (busy) return { ok: false, text: 'Ik ben al naar je gezicht aan het kijken.' };
+    try {
+      const r = await guarded(() => recognise((t) => opt.tell(t, ['nieuwsgierig'])));
+      next = performance.now() + 10000;
+      return r === 'ok' && !stopped ? { ok: true } : { ok: false, text: stopped ? 'Oké, gestopt.' : MISS[r] + ' Ik open je pc dus niet.' };
+    } catch (e) { console.warn('gezicht:', e.message); return { ok: false, text: 'Je gezicht herkennen lukte niet, dus ik open je pc niet.' }; }
+  }
+  const RESULT = { weg: 'Dat staat uit op je pc.', ok: 'Hoi, je pc is open.', open: 'Je pc is niet vergrendeld.', geen: 'Je pc is nog niet gekoppeld. Voer daar jef-nfc koppel uit.', wacht: 'Je pc laat even niemand toe. Wacht een minuut.', fout: 'Je pc weigert. Klopt de koppelcode nog?', onbekend: 'Je pc weet niet of het scherm op slot is.' };
   const NONE = { login: 'Je bent uitgelogd. Log eerst in op je brain.', weg: 'Geen internet op de gsm.' };
   const none = () => NONE[JefNet.state] || 'Ik bereik je pc niet. Staat hij aan en heeft hij internet?';
   // want: 'open' | 'slot' | 'wissel'
@@ -114,6 +125,7 @@ window.JefUnlock = (() => {
     const n = await JefNet.act(want);
     if (n) {
       const ok = n.result === 'ok';
+      if (ok && n.did === 'slot') sulk = true;   // you locked it on purpose: no opening by itself until you have been away
       return { ok, did: n.did, text: ok ? (n.did === 'slot' ? 'Je pc is op slot.' : n.already ? RESULT.open : RESULT.ok) : n.result === 'fout' ? (n.did === 'slot' ? 'Vergrendelen lukte niet op je pc.' : 'Je pc ging niet open. Gebruik je wachtwoord.') : RESULT[n.result] || none() };
     }
     if (want === 'slot' || !JefBody.connected) return { ok: false, text: none() };
@@ -213,5 +225,5 @@ window.JefUnlock = (() => {
     if (saved && saved.on) setTimeout(() => load().catch(() => {}), 5000);   // ready before you need it
   }
   const forget = () => { stopped = true; saved = null; keep(); if (opt) show(); };
-  return { create, event, mac, state, act, forget, get busy() { return busy; } };
+  return { create, event, mac, state, act, forget, verify, cancel() { stopped = true; }, unreachable: none, get busy() { return busy; } };
 })();

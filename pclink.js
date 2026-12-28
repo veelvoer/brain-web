@@ -3,6 +3,7 @@
 // Phone and PC sign their messages with a key made from the pairing code. This server never gets that code or key:
 // it sees who is there and can drop messages, but it cannot make up an unlock or a fake "PC is open".
 //   phone: POST /api/jef     { kanaal, id, t: 'vraag' }  or  { ..., t: 'doe', actie, nonce, mac }  -> the PC's signed answer
+//          { ..., t: 'lijst' } -> the signed names of the actions this PC allows (never the commands)
 //   PC:    POST /api/jef/pc  Authorization: Bearer <token>, { antwoorden: [...] }  -> { berichten: [...] } (long poll)
 // kanaal = sha256(token): the signed-in phone registers its PC simply by asking for it.
 const fs = require('fs');
@@ -10,7 +11,8 @@ const path = require('path');
 const crypto = require('crypto');
 
 const HEX32 = /^[0-9a-f]{32}$/, HEX64 = /^[0-9a-f]{64}$/;
-const STATES = ['open', 'slot', 'onbekend'], RESULTS = ['ok', 'fout', 'verlopen', 'wacht', 'onbekend'];
+const STATES = ['open', 'slot', 'onbekend'], RESULTS = ['ok', 'fout', 'verlopen', 'wacht', 'onbekend', 'weg', 'slot', 'niets'];
+const ACTION = /^(open|slot|a:[a-z0-9][a-z0-9-]{0,23})$/;   // a:<name>: the PC looks the name up in its own list
 const MAX_CHANNELS = 4, MAX_WAITING = 16;
 
 function createPcLink({ bad, readBody, sendJson, clientIp, stateDir, holdMs = 20000, askMs = 5000, doMs = 14000 }) {
@@ -42,8 +44,8 @@ function createPcLink({ bad, readBody, sendJson, clientIp, stateDir, holdMs = 20
     const b = await readBody(req, 2000);
     if (!b || !HEX64.test(b.kanaal) || !HEX32.test(b.id)) throw bad('Bad request');
     let m;
-    if (b.t === 'vraag') m = { id: b.id, t: 'vraag' };
-    else if (b.t === 'doe' && ['open', 'slot'].includes(b.actie) && HEX32.test(b.nonce) && HEX64.test(b.mac)) m = { id: b.id, t: 'doe', actie: b.actie, nonce: b.nonce, mac: b.mac };
+    if (b.t === 'vraag' || b.t === 'lijst') m = { id: b.id, t: b.t };
+    else if (b.t === 'doe' && typeof b.actie === 'string' && ACTION.test(b.actie) && HEX32.test(b.nonce) && HEX64.test(b.mac)) m = { id: b.id, t: 'doe', actie: b.actie, nonce: b.nonce, mac: b.mac };
     else throw bad('Bad request');
     if (m.t === 'doe') limit('doe', 60);
     let c = channels.get(b.kanaal);
@@ -75,12 +77,14 @@ function createPcLink({ bad, readBody, sendJson, clientIp, stateDir, holdMs = 20
     const c = token && channels.get(crypto.createHash('sha256').update(token[1]).digest('hex'));   // a lookup by hash leaks nothing useful in its timing
     if (!c) { limit('pc ' + clientIp(req), 40); throw bad('Not paired', 401); }
     limit(c, 900);
-    const b = await readBody(req, 8000);
+    const b = await readBody(req, 40000);
     for (const a of (Array.isArray(b.antwoorden) ? b.antwoorden : []).slice(0, MAX_WAITING)) {
       const done = a && c.waiting.get(a.id);
-      if (!done || !HEX64.test(a.mac) || !STATES.includes(a.toestand)) continue;
+      if (!done || !HEX64.test(a.mac)) continue;
+      if (typeof a.lijst === 'string' && a.lijst.length <= 8000) { done({ lijst: a.lijst, mac: a.mac }); continue; }
+      if (!STATES.includes(a.toestand)) continue;
       if (RESULTS.includes(a.uitslag)) done({ toestand: a.toestand, uitslag: a.uitslag, mac: a.mac });
-      else if (HEX32.test(a.nonce)) done({ toestand: a.toestand, nonce: a.nonce, mac: a.mac });
+      else if (HEX32.test(a.nonce)) done({ toestand: a.toestand, nonce: a.nonce, mac: a.mac, ...(/^[0-9a-f]{16}$/.test(a.l) ? { l: a.l } : {}) });
     }
     if (b.test) return sendJson(res, 200, { berichten: [] });   // `jef-nfc status`
     endPoll(c, 409, { error: 'Another connection took over' });
