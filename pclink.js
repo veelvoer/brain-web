@@ -4,6 +4,7 @@
 // it sees who is there and can drop messages, but it cannot make up an unlock or a fake "PC is open".
 //   phone: POST /api/jef     { kanaal, id, t: 'vraag' }  or  { ..., t: 'doe', actie, nonce, mac }  -> the PC's signed answer
 //          { ..., t: 'lijst' } -> the signed names of the actions this PC allows (never the commands)
+//          { ..., t: 'vrij', cmd, naam?, nonce, mac } -> a signed command the owner approved; { ..., t: 'taak', taak } -> how it went (output encrypted)
 //   PC:    POST /api/jef/pc  Authorization: Bearer <token>, { antwoorden: [...] }  -> { berichten: [...] } (long poll)
 // kanaal = sha256(token): the signed-in phone registers its PC simply by asking for it.
 const fs = require('fs');
@@ -11,8 +12,9 @@ const path = require('path');
 const crypto = require('crypto');
 
 const HEX32 = /^[0-9a-f]{32}$/, HEX64 = /^[0-9a-f]{64}$/;
-const STATES = ['open', 'slot', 'onbekend'], RESULTS = ['ok', 'fout', 'verlopen', 'wacht', 'onbekend', 'weg', 'slot', 'niets'];
+const STATES = ['open', 'slot', 'onbekend'], RESULTS = ['ok', 'fout', 'verlopen', 'wacht', 'onbekend', 'weg', 'slot', 'niets', 'klik', 'bezig', 'nee', 'geenklik', 'tijd', 'uit', 'bezet'];
 const ACTION = /^(open|slot|a:[a-z0-9][a-z0-9-]{0,23})$/;   // a:<name>: the PC looks the name up in its own list
+const COMMAND = /^[ -~\u00c0-\u024f]{1,300}$/, OUTPUT = /^[0-9a-f]{0,16000}$/;
 const MAX_CHANNELS = 4, MAX_WAITING = 16;
 
 function createPcLink({ bad, readBody, sendJson, clientIp, stateDir, holdMs = 20000, askMs = 5000, doMs = 14000 }) {
@@ -46,8 +48,10 @@ function createPcLink({ bad, readBody, sendJson, clientIp, stateDir, holdMs = 20
     let m;
     if (b.t === 'vraag' || b.t === 'lijst') m = { id: b.id, t: b.t };
     else if (b.t === 'doe' && typeof b.actie === 'string' && ACTION.test(b.actie) && HEX32.test(b.nonce) && HEX64.test(b.mac)) m = { id: b.id, t: 'doe', actie: b.actie, nonce: b.nonce, mac: b.mac };
+    else if (b.t === 'vrij' && typeof b.cmd === 'string' && COMMAND.test(b.cmd) && (b.naam === undefined || (typeof b.naam === 'string' && b.naam.length <= 40)) && HEX32.test(b.nonce) && HEX64.test(b.mac)) m = { id: b.id, t: 'vrij', cmd: b.cmd, ...(b.naam ? { naam: b.naam } : {}), nonce: b.nonce, mac: b.mac };
+    else if (b.t === 'taak' && HEX32.test(b.taak)) m = { id: b.id, t: 'taak', taak: b.taak };
     else throw bad('Bad request');
-    if (m.t === 'doe') limit('doe', 60);
+    if (m.t === 'doe' || m.t === 'vrij') limit('doe', 60);
     let c = channels.get(b.kanaal);
     if (c) { channels.delete(b.kanaal); channels.set(b.kanaal, c); }
     else {
@@ -63,7 +67,7 @@ function createPcLink({ bad, readBody, sendJson, clientIp, stateDir, holdMs = 20
         c.queue = []; c.seen = 0;
         if (c.poll) { clearTimeout(c.poll.timer); c.poll.res.destroy(); c.poll = null; }
         for (const f of [...c.waiting.values()]) f(null);
-      }, m.t === 'doe' ? doMs : askMs);
+      }, m.t === 'doe' || m.t === 'vrij' ? doMs : askMs);
       c.waiting.set(m.id, finish);
       res.on('close', () => { if (c.waiting.get(m.id) === finish) { c.queue = c.queue.filter((x) => x !== m); finish(null); } });
       c.queue.push(m); flush(c);
@@ -83,7 +87,7 @@ function createPcLink({ bad, readBody, sendJson, clientIp, stateDir, holdMs = 20
       if (!done || !HEX64.test(a.mac)) continue;
       if (typeof a.lijst === 'string' && a.lijst.length <= 8000) { done({ lijst: a.lijst, mac: a.mac }); continue; }
       if (!STATES.includes(a.toestand)) continue;
-      if (RESULTS.includes(a.uitslag)) done({ toestand: a.toestand, uitslag: a.uitslag, mac: a.mac });
+      if (RESULTS.includes(a.uitslag)) done({ toestand: a.toestand, uitslag: a.uitslag, mac: a.mac, ...(typeof a.uit === 'string' && OUTPUT.test(a.uit) ? { uit: a.uit } : {}) });
       else if (HEX32.test(a.nonce)) done({ toestand: a.toestand, nonce: a.nonce, mac: a.mac, ...(/^[0-9a-f]{16}$/.test(a.l) ? { l: a.l } : {}) });
     }
     if (b.test) return sendJson(res, 200, { berichten: [] });   // `jef-nfc status`

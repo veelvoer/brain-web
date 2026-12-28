@@ -82,22 +82,43 @@ JefBody.onEvent = (line) => {
 
 // ---------- the PC does something you asked for: he tells what the PC answered ----------
 let pcBusy = false, answerYes = null;
-function confirm_(question) {
+// hears(text) -> true | false | null; null = that was not an answer but a new request
+function confirm_(question, ms = 25000, hears = isYes) {
   return new Promise((done) => {
-    const timer = setTimeout(() => answerYes && answerYes(false), 25000);
+    const timer = setTimeout(() => answerYes && answerYes(false), ms);
     answerYes = (v) => { clearTimeout(timer); answerYes = null; done(v); };
+    answerYes.hears = hears;
     notice(question, ['serieus'], true);
   });
 }
 const isYes = (t) => /^\s*(ja|jawel|jazeker|zeker|doe maar|oké|oke|ok|akkoord|graag|yes)(?!\p{L})/iu.test(t) && !/(?<!\p{L})(nee|niet|stop|wacht)(?!\p{L})/iu.test(t);
 const wantsStop = (t) => /\b(stop|stoppen|annuleer|annuleren|laat maar|niet meer)\b/i.test(t);
+// For a command only a plain yes counts, nothing that merely starts like one.
+const plainYes = (t) => /^\s*(ja|jawel|jazeker)([ ,.!]+(ja|hoor|graag|zeker|doe|maar|dat|het|is|goed|jef|jefke))*[ .!]*$/iu.test(t);
+const plainNo = (t) => /^\s*(nee|neen|niet|laat maar|stop|hoeft niet)(?!\p{L})/iu.test(t);
+let cmdStop = false;
+$('cmdnee').onclick = () => { cmdStop = true; JefUnlock.cancel(); if (answerYes) answerYes(false); if (!pcBusy) $('cmd').hidden = true; };
+const cmdUi = {
+  confirm: (q, ms) => confirm_(q, ms, ms < 20000 ? (t) => (plainYes(t) ? true : plainNo(t) ? false : null) : plainYes),
+  show(cmd, why) { cmdStop = false; $('cmdt').textContent = cmd; $('cmdw').textContent = why; $('cmds').textContent = 'Zeg ja of nee'; $('cmdo').textContent = ''; $('cmdo').hidden = true; $('cmdnee').textContent = 'Nee'; $('cmdnee').hidden = false; $('cmd').hidden = false; },
+  status(t, sent) { $('cmds').textContent = t; $('cmdnee').hidden = !!sent; },   // once sent, "Nee" here can no longer stop it
+  output(t) { $('cmdo').textContent = t; $('cmdo').hidden = !t; },
+  tell: (t) => notice(t, ['nieuwsgierig'], true), stopped: () => cmdStop,
+};
+async function cmdDo(cmd, why) {
+  $('cmd').hidden = true;
+  const r = await JefActs.free(cmd, why, cmdUi);
+  $('cmds').textContent = r.text; $('cmdnee').textContent = 'Sluit'; $('cmdnee').hidden = false;
+  if ($('cmdo').hidden) setTimeout(() => { if (!pcBusy) $('cmd').hidden = true; }, 6000);   // printed text stays until you close it
+  return r;
+}
 async function pcDo(ids, job) {
   if (pcBusy) return;
   pcBusy = true;
   try {
-    if (!job) { state = 'idle'; setTimeout(listen, 300); }   // he must hear your yes or stop
-    const r = await (job || JefActs.voice(ids, confirm_));
-    notice(r.text, r.ok ? ['blij'] : r.calm ? ['neutraal'] : ['verward']);
+    if (!job) { state = 'idle'; setTimeout(listen, 300); } else if (typeof job === 'function') state = 'idle';   // he must hear your yes or stop
+    const r = await (typeof job === 'function' ? job() : job || JefActs.voice(ids, confirm_));
+    if (r.text) notice(r.text, r.ok ? ['blij'] : r.calm ? ['neutraal'] : ['verward']);
   } catch (e) { notice('Dat ging mis: ' + e.message, ['verward']); } finally { pcBusy = false; }
 }
 
@@ -141,8 +162,8 @@ function listen() {
   };
   rec.onend = () => { rec = null; state = 'idle';
     if (card && heard) { if (wantsStop(heard)) return cardStop('Oké, ik stop ermee.', ['neutraal'], true); heard = ''; }   // busy with a card: only stop counts
-    if (answerYes && heard) { answerYes(isYes(heard)); heard = ''; }
-    else if (pcBusy && heard) { if (wantsStop(heard)) JefUnlock.cancel(); heard = ''; }
+    if (answerYes && heard) { const v = answerYes.hears(heard); answerYes(v); if (v !== null) heard = ''; }
+    else if (pcBusy && heard) { if (wantsStop(heard) || plainNo(heard)) { cmdStop = true; JefUnlock.cancel(); } heard = ''; }
     if (heard) ask(heard); else setTimeout(listen, 400); };
   state = 'listen';
   try { rec.start(); } catch (_) { state = 'idle'; }
@@ -201,13 +222,15 @@ async function ask(text) {
   if (rec) { rec.onend = null; rec.abort(); rec = null; }
   state = 'think'; say('Jij: ' + text);
   try {
-    const r = await api({ text, history: history.slice(-10).map((m) => ({ me: m.me, t: m.t.slice(0, 500) })), ...(JefNet.code ? { acties: JefNet.actions.map((a) => [a.id, a.label]) } : {}) });
+    const r = await api({ text, history: history.slice(-10).map((m) => ({ me: m.me, t: m.t.slice(0, 500) })), ...(JefNet.code ? { acties: JefNet.actions.map((a) => [a.id, a.label]), ...(JefNet.free ? { vrij: { term: JefNet.free.term, apps: JefNet.free.apps } } : {}) } : {}) });
     if (r.status === 401) { state = 'idle'; paused = true; $('txt').textContent = 'Eerst inloggen: '; const a = document.createElement('a'); a.href = '/'; a.textContent = 'open je brain'; $('txt').append(a); return; }
     const j = await r.json();
     if (!r.ok) return speak(j.error || 'Er ging iets mis.');
     const pc = j.nfc || !Array.isArray(j.pc) ? [] : j.pc, acts = Array.isArray(j.kaart) && j.kaart.length ? j.kaart : ['toggle'];
-    history.push({ me: true, t: text }, { me: false, t: (j.nfc ? `[enthousiast] [nfc-maak:${acts.join('+')}] ` : pc.length ? '[blij] ' + pc.map((id) => `[pc:${id}] `).join('') : '') + j.answer });   // keep the tag, or he forgets it the next time
+    const cmd = !j.nfc && !pc.length && typeof j.cmd === 'string' && j.cmd ? j.cmd : '';
+    history.push({ me: true, t: text }, { me: false, t: (cmd ? `[serieus] <commando>${cmd}</commando> ` : j.nfc ? `[enthousiast] [nfc-maak:${acts.join('+')}] ` : pc.length ? '[blij] ' + pc.map((id) => `[pc:${id}] `).join('') : '') + j.answer });   // keep the tag, or he forgets it the next time
     mood = j.mood && j.mood.length ? j.mood : ['blij'];
+    if (cmd) return void pcDo([], () => cmdDo(cmd, j.answer));   // shown first, then asked: nothing runs without your yes and your face
     if (j.nfc) afterTalk = () => cardStart(acts);   // first finish the sentence
     if (pc.length) { const job = JefNet.code && JefActs.plain(pc) ? JefActs.run(pc) : null; if (job) job.catch(() => {}); afterTalk = () => pcDo(pc, job); }   // harmless ones start at once
     speak(j.answer, j.audio);

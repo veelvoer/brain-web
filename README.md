@@ -66,3 +66,4 @@ Only when the robot page is set up. `pclink.js` relays messages between the sign
 - The PC signs in with a token derived from the code; the server stores only its hash (`pclink.json` in the state directory).
 - Limit: this server also serves the page that holds the code. Whoever controls the server could change that page.
 - Card numbers can be copied: treat a card as convenience, not strong security.
+- Free commands (off until switched on at the PC): the robot's brain may propose a command as text. The page shows it, needs a spoken yes within 30 seconds and a face check, then signs exactly that text. The PC decides whether that is enough (opening programs, read-only commands) or whether it also wants a click in a dialog on the PC (everything else). Output is encrypted between PC and phone. Nothing runs on this server. The limit above weighs more with this on.

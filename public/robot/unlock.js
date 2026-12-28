@@ -105,16 +105,16 @@ window.JefUnlock = (() => {
     const a = await request('F?', 6000);
     return isNonce(a) ? 'slot' : a;
   }
-  // Is this really you? For spoken requests that can open the PC.
-  async function verify() {
-    if (!opt) return { ok: false, text: 'Zonder camera zie ik niet wie je bent, dus ik open je pc niet.' };
+  // Is this really you? For spoken requests that can open the PC or run a command there.
+  async function verify(no = 'ik open je pc niet') {
+    if (!opt) return { ok: false, text: `Zonder camera zie ik niet wie je bent, dus ${no}.` };
     if (!mine()) return { ok: false, text: 'Daarvoor moet ik je gezicht kennen. Tik eerst op Gezicht ontgrendelen.' };
     if (busy) return { ok: false, text: 'Ik ben al naar je gezicht aan het kijken.' };
     try {
       const r = await guarded(() => recognise((t) => opt.tell(t, ['nieuwsgierig'])));
       next = performance.now() + 10000;
-      return r === 'ok' && !stopped ? { ok: true } : { ok: false, text: stopped ? 'Oké, gestopt.' : MISS[r] + ' Ik open je pc dus niet.' };
-    } catch (e) { console.warn('gezicht:', e.message); return { ok: false, text: 'Je gezicht herkennen lukte niet, dus ik open je pc niet.' }; }
+      return r === 'ok' && !stopped ? { ok: true } : { ok: false, text: stopped ? 'Oké, gestopt.' : `${MISS[r]} Dus ${no}.` };
+    } catch (e) { console.warn('gezicht:', e.message); return { ok: false, text: 'Je gezicht herkennen lukte niet, dus ' + no + '.' }; }
   }
   const RESULT = { weg: 'Dat staat uit op je pc.', ok: 'Hoi, je pc is open.', open: 'Je pc is niet vergrendeld.', geen: 'Je pc is nog niet gekoppeld. Voer daar jef-nfc koppel uit.', wacht: 'Je pc laat even niemand toe. Wacht een minuut.', fout: 'Je pc weigert. Klopt de koppelcode nog?', onbekend: 'Je pc weet niet of het scherm op slot is.' };
   const NONE = { login: 'Je bent uitgelogd. Log eerst in op je brain.', weg: 'Geen internet op de gsm.' };

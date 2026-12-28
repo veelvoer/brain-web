@@ -58,3 +58,9 @@ button:disabled { opacity: .45; }
 #tik.open { background: #12663a; }
 #tik.slot { background: #174a86; }
 #tik.fout { background: #8a1f1f; }
+#cmd { position: fixed; z-index: 7; left: 50%; top: calc(12px + env(safe-area-inset-top)); transform: translateX(-50%); box-sizing: border-box; width: min(calc(100% - 24px), 520px); max-height: 80%; overflow: auto; padding: 16px 20px; display: flex; flex-direction: column; gap: 12px; text-align: center; background: #111316; border: 1px solid #3a3d44; border-radius: 20px; }
+#cmd[hidden], #cmd [hidden] { display: none; }
+#cmd p { margin: 0; }
+#cmds { font-weight: 600; }
+#cmd pre { margin: 0; padding: 12px; font: 15px/1.4 ui-monospace, monospace; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; background: #000; border: 1px solid #3a3d44; border-radius: 12px; }
+#cmd #cmdt { font-size: 18px; color: #ffb48a; }

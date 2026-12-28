@@ -37,5 +37,38 @@ window.JefActs = (() => {
       return who.ok ? one(id) : who;
     });
   }
-  return { find, label, run, voice, plain };
+  // ---------- a command he wrote on the spot ----------
+  const TIME = 30000;   // ms for your yes, and again for your face
+  const FREE = { ...WHY, weg: 'Dat programma vind ik niet op je pc.', nee: 'Er is niet geklikt op je pc, dus ik deed het niet.', geenklik: 'Dit is te riskant voor alleen je stem, en je pc kan geen klikvenster tonen. Installeer daar zenity.', tijd: 'Het duurde te lang, dus je pc heeft het gestopt.', uit: 'Vrije commando\'s staan uit op je pc.', bezet: 'Je pc is nog met het vorige commando bezig.', gestopt: 'Oké, gestopt.' };
+  // ui: confirm(question, ms, test) -> yes | false | null (you said something else), show(cmd, why), status(text), output(text), tell(text), stopped()
+  async function free(cmd, why, ui) {
+    if (!JefNet.free) return { ok: false, text: FREE.uit };
+    if (!JefNet.isCommand(cmd)) return { ok: false, text: 'Dat commando klopt niet, dus ik doe het niet.' };
+    ui.show(cmd, why);
+    if (!(await ui.confirm(`${why} Je ziet het op je scherm. Zeg ja of nee.`, TIME))) return { ok: false, text: 'Oké, ik doe het niet.', calm: true };
+    ui.status('Even je gezicht controleren…');
+    const t0 = performance.now(), who = await JefUnlock.verify('ik voer het niet uit');
+    if (!who.ok) return who;
+    if (ui.stopped()) return { ok: false, text: FREE.gestopt, calm: true };
+    if (performance.now() - t0 > TIME) return { ok: false, text: 'Dat duurde te lang, dus ik voer het niet uit.' };
+    ui.status('Naar je pc…');
+    let asked = false;
+    const wait = (s) => { ui.status(s === 'klik' ? 'Klik op je pc om het toe te laten.' : 'Je pc is bezig…', true); if (s === 'klik' && !asked) { asked = true; ui.tell('Hiervoor moet je op je pc klikken.'); } };
+    const r = await JefNet.command(cmd, '', wait, ui.stopped);
+    if (!r) return { ok: false, text: JefUnlock.unreachable() };
+    ui.output(r.out);
+    if (r.result !== 'ok') return { ok: false, text: FREE[r.result] || FREE.fout };
+    const f = JefNet.free;
+    if (r.out) return { ok: true, text: 'Gelukt. Het antwoord staat op je scherm.' };   // never spoken: a voice would send it to the server
+    const name = keepName(why);
+    if (asked || !f || !f.click || !name || !(cmd === f.term || f.apps.includes(cmd))) return { ok: true, text: 'Gelukt.' };
+    const keep = await ui.confirm(`Gelukt. Zal ik dit bewaren als actie?`, 15000);
+    if (!keep) return { ok: true, text: keep === null ? '' : 'Oké.', calm: true };
+    asked = false;
+    const k = await JefNet.command(cmd, name, wait);
+    return k && k.result === 'ok' ? { ok: true, text: 'Bewaard als actie.' } : { ok: false, text: k ? (k.result === 'nee' ? 'Er is niet geklikt op je pc, dus ik bewaarde het niet.' : FREE[k.result] || FREE.fout) : JefUnlock.unreachable() };
+  }
+  // The same tidying as Acties.schoon on the PC: letters, digits and a little punctuation.
+  const keepName = (why) => why.replace(/^(ik|dit|dat)\s+/i, '').replace(/[^A-Za-z0-9\u00c0-\u024f .,+&'-]/g, ' ').split(/\s+/).filter(Boolean).join(' ').slice(0, 40).trim().replace(/[ .,]+$/, '').replace(/^./, (c) => c.toUpperCase());
+  return { find, label, run, voice, free, plain };
 })();

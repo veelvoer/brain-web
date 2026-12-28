@@ -19,12 +19,23 @@ window.JefNet = (() => {
     if (!made.has(code)) made.set(code, (async () => {
       const base = await crypto.subtle.digest('SHA-256', enc('jef-gezicht-sleutel:' + code));
       const key = await crypto.subtle.importKey('raw', bytes(await hmac(base, 'jef-net-sleutel:1')), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
-      return { key, channel: hex(await crypto.subtle.digest('SHA-256', enc(await hmac(base, 'jef-net-token:1')))) };
+      const secret = await crypto.subtle.importKey('raw', bytes(await hmac(base, 'jef-net-geheim:1')), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+      return { key, secret, channel: hex(await crypto.subtle.digest('SHA-256', enc(await hmac(base, 'jef-net-token:1')))) };
     })());
     return made.get(code);
   }
   const sign = async (k, ...parts) => hex(await crypto.subtle.sign('HMAC', k.key, enc(parts.join('|'))));
   const real = (k, mac, ...parts) => /^[0-9a-f]{64}$/.test(mac || '') && crypto.subtle.verify('HMAC', k.key, bytes(mac), enc(parts.join('|')));
+
+  // What a command printed is only readable here: the server passes it on encrypted.
+  async function decrypt(k, text) {
+    const nonce = text.slice(0, 32), data = text.length > 32 ? bytes(text.slice(32)) : new Uint8Array();
+    for (let i = 0; i * 32 < data.length; i++) {
+      const pad = new Uint8Array(await crypto.subtle.sign('HMAC', k.secret, enc(`${nonce}|${i}`)));
+      for (let j = 0; j < 32 && i * 32 + j < data.length; j++) data[i * 32 + j] ^= pad[j];
+    }
+    return new TextDecoder().decode(data);
+  }
 
   // ---------- what the PC allows: names only, the commands stay there (acties.ini) ----------
   // flags: b = ask for a spoken yes first, g = can open the PC, so by voice only after the face check
@@ -32,7 +43,10 @@ window.JefNet = (() => {
   const tidy = (l) => (Array.isArray(l) ? l : []).filter((a) => Array.isArray(a) && /^[a-z0-9][a-z0-9-]{0,23}$/.test(a[0])).slice(0, 40).map(([id, label, flags]) => ({ id, label: String(label || id).slice(0, 40), flags: String(flags) }));
   let actions = tidy(stored(LIST).lijst), have = '', old = false, fetching = false, changed = [];
   if (!actions.length) actions = tidy(BASIC);
-  function setActions(l) { const n = tidy(l); if (JSON.stringify(n) === JSON.stringify(actions)) return; actions = n; for (const f of changed) f(); }
+  // Free commands: only when the owner switched them on at the PC (an extra line in its signed list). null = off.
+  const tidyFree = (l) => { const f = (Array.isArray(l) ? l : []).find((a) => Array.isArray(a) && a[0] === '*vrij'); return f ? { term: String(f[1]), click: String(f[2]).includes('k'), apps: (Array.isArray(f[3]) ? f[3] : []).map(String).slice(0, 60) } : null; };
+  let free = tidyFree(stored(LIST).lijst);
+  function setActions(l) { free = tidyFree(l); const n = tidy(l); if (JSON.stringify(n) === JSON.stringify(actions)) return; actions = n; for (const f of changed) f(); }
   async function fetchList(code, k, stamp) {
     if (fetching) return; fetching = true;
     try {
@@ -92,6 +106,29 @@ window.JefNet = (() => {
     } finally { acting--; }
   }
 
+  // Only plain visible characters, so that what is on the screen is what runs. The same rule as on the PC.
+  const isCommand = (c) => typeof c === 'string' && /^[!-~\u00c0-\u024f]([ -~\u00c0-\u024f]{0,298}[!-~\u00c0-\u024f])?$/.test(c);
+  // Signs and sends exactly this command (with name: keep it as an action instead of running it). onWait('klik'|'bezig') while the PC is at it.
+  // -> { result, out } or null when the PC cannot be reached
+  async function command(cmd, name, onWait, stopped = () => false) {
+    if (!isCommand(cmd)) return { result: 'fout', out: '' };
+    acting++;
+    try {
+      const now = await ask(); if (!now) return null;
+      if (stopped()) return { result: 'gestopt', out: '' };
+      const id = random(), parts = name ? ['bewaar', id, name, cmd] : ['vrij', id, cmd];
+      let ask_ = id, a = await post({ kanaal: now.k.channel, id, t: 'vrij', cmd, ...(name ? { naam: name } : {}), nonce: now.nonce, mac: await sign(now.k, 'gsm', ...parts, now.nonce) }, 17000);
+      for (let end = Date.now() + 125000, missed = 0; ;) {
+        const good = a && typeof a.uit === 'string' && await real(now.k, a.mac, 'pc', 'vrij', ask_, a.uitslag, a.toestand, a.uit);
+        if (good) { missed = 0; set(a.toestand); if (a.uitslag !== 'klik' && a.uitslag !== 'bezig') return { result: a.uitslag, out: a.uit ? await decrypt(now.k, a.uit) : '' }; onWait(a.uitslag); }
+        else if (++missed > 4) return { result: 'stil', out: '' };
+        if (Date.now() > end) return { result: 'stil', out: '' };
+        await new Promise((r) => setTimeout(r, 1000));
+        ask_ = random(); a = await post({ kanaal: now.k.channel, id: ask_, t: 'taak', taak: id }, 8000);
+      }
+    } finally { acting--; }
+  }
+
   // ---------- keep the status fresh and the screen on while the page is open ----------
   let timer = 0;
   async function poll() {
@@ -112,8 +149,8 @@ window.JefNet = (() => {
   setTimeout(poll, 0);
 
   return {
-    clean, ask, act, awake, poll, onActions(f) { changed.push(f); },
-    get actions() { return actions; }, get old() { return old; }, onState(f) { listeners.push(f); f(state); },
+    clean, ask, act, command, isCommand, awake, poll, onActions(f) { changed.push(f); },
+    get actions() { return actions; }, get old() { return old; }, get free() { return codes.length && !old ? free : null; }, onState(f) { listeners.push(f); f(state); },
     get state() { return state; }, get code() { return codes[0] || null; },
     get online() { return ['open', 'slot', 'onbekend'].includes(state); },
     setCode(c) { codes = c ? [c] : []; keep(); have = ''; old = false; localStorage.removeItem(LIST); setActions(BASIC); set(c ? 'laden' : 'geen'); return c ? ask() : null; },
