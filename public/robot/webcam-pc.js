@@ -43,3 +43,14 @@ $('login').onsubmit = async (e) => {
   if (r && r.ok) { $('login').hidden = true; say(''); loop(); } else say(r && r.status === 429 ? 'Te veel pogingen. Wacht een kwartier.' : 'Dat klopt niet, probeer opnieuw.');
 };
 loop();
+
+// A frozen last frame could still unlock the PC with face recognition: go black after 2 s without new frames.
+// Own timer, so it also works while the server is unreachable.
+let frames = 0, fresh = 0;
+v.style.opacity = '0';
+setInterval(async () => {
+  let n = 0;
+  try { if (pc) (await pc.getStats()).forEach((s) => { if (s.type === 'inbound-rtp' && s.kind === 'video') n = s.framesDecoded || 0; }); } catch (_) { /* closed */ }
+  if (n !== frames) { frames = n; fresh = n ? Date.now() : 0; }
+  v.style.opacity = pc && Date.now() - fresh < 2000 ? '1' : '0';
+}, 500);
