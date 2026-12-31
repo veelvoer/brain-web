@@ -30,7 +30,7 @@ window.JefSleep = (() => {
   function start() {
     if (worker || dead) return;
     if (!window.Worker || (VOSK && !window.WebAssembly) || !navigator.mediaDevices) { dead = true; return; }
-    worker = new Worker(VOSK ? 'wekwoord/wake-worker.js?v=3' : 'wekwoord/jefke-worker.js?v=1');
+    worker = new Worker(VOSK ? 'wekwoord/wake-worker.js?v=3' : 'wekwoord/jefke-worker.js?v=2');
     worker.onerror = (x) => giveUp(x.message);
     worker.onmessage = ({ data }) => {
       if (data.ready) ready = true;

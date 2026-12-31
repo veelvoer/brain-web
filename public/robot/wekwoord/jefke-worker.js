@@ -4,7 +4,7 @@
 // Out: { ready } | { wake, score } | { stat: { rtf, top, level, lag } } (twice a second, numbers only) | { error }
 importScripts('kws.js?v=1');
 // One clear peak is enough. Somebody who was just not understood says it again: the second time within 5 s less is enough.
-const SURE = 0.98, AGAIN = 0.9, NEAR = 0.7, STRICT = 0.99;
+const SURE = 0.9, AGAIN = 0.7, NEAR = 0.5, STRICT = 0.98;
 let kws = null, strict = false, rest = 0, skip = 0, n = 0, near = -1e9;   // n: steps of 20 ms
 let spent = 0, heard = 0, top = 0, level = 0;
 function step(p) {
