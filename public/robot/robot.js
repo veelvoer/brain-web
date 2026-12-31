@@ -15,7 +15,7 @@ const face_ = JefFace.create(cv, {
   tick(f, t) {
     // Green eyes: he really hears you now. Warm eyes that wander: he is thinking.
     const s = state === 'listen' && !(rec && rec.live) ? 'open' : state;
-    f.ink = JefSleep.on ? '' : s === 'listen' ? '#7df0b2' : s === 'think' ? '#ffd3a6' : '';
+    f.ink = JefSleep.on ? '' : s === 'listen' || JefStem.hearing ? '#7df0b2' : s === 'think' ? '#ffd3a6' : '';
     if (JefSleep.on) return JefSleep.face(f);
     // where to look: at you when the camera sees you
     f.look = state === 'think' ? { lx: Math.sin(t * 2.4) * 1.1, ly: -0.7 } : face && performance.now() - faceAt < 1200 ? { lx: face.x * 1.6, ly: face.y * 1.4 } : null;
@@ -206,7 +206,7 @@ let turn = 0, asked = -1e9, ctl = null, byVoice = false, calledAt = 0, chime = f
 const wanted = () => performance.now() - asked < 12000 || !!answerYes || !!card || pcBusy;
 function dropRec() { if (rec) { const r = rec; rec = null; clearTimeout(r.timer); clearTimeout(r.limit); r.onend = r.onresult = r.onerror = null; r.abort(); } }
 function listen() {
-  if (JefSleep.on || !SR || !running || paused || state !== 'idle' || rec) return;
+  if (JefSleep.on || JefStem.busy || !SR || !running || paused || state !== 'idle' || rec) return;
   if (!wanted()) return rest();
   JefSleep.micClose();   // one at a time
   const r = rec = new SR(); r.lang = 'nl-BE'; r.interimResults = true;
@@ -267,6 +267,7 @@ async function got(heard, sure = 1) {
   }
   asked = -1e9; follow = false;
   if (JefSleep.hear(heard)) return;
+  if (!answerYes && !card && !pcBusy && JefStem.hear(heard)) return;
   if (card) { if (wantsStop(heard)) return cardStop('Oké, ik stop ermee.', ['neutraal'], true); return void setTimeout(listen, 400); }   // busy with a card: only stop counts
   if (answerYes) { const v = answerYes.hears(heard); answerYes(v); if (v !== null) return void setTimeout(listen, 400); }
   else if (pcBusy && !cmdStop) { if (wantsStop(heard) || plainNo(heard)) { cmdStop = true; JefUnlock.cancel(); } return void setTimeout(listen, 400); }
@@ -394,6 +395,7 @@ async function greet(text) { speak(text, await voice(text)); }
 let noticeId = 0;
 async function notice(text, moods, aside, ready) {
   if (JefSleep.on) return JefSleep.note(text);
+  if (JefStem.busy) return warn(text);
   const id = ++noticeId, last = history[history.length - 1];
   if (!aside && last && !last.me && text !== CARD_HOLD) last.t += ` (Lampmelding: ${text})`;   // so he knows how it ended
   dropRec();
@@ -457,7 +459,7 @@ async function ask(text) {
 // Hold his face to open it; it goes away by itself.
 let menuTimer = 0;
 const menu = (open) => { clearTimeout(menuTimer); $('menu').hidden = !open; if (open) menuTimer = setTimeout(() => menu(false), 8000); };
-for (const id of ['gezicht', 'nfc', 'pc', 'meten', 'lamp']) $(id).addEventListener('click', () => menu(false));
+for (const id of ['gezicht', 'nfc', 'pc', 'stem', 'meten', 'lamp']) $(id).addEventListener('click', () => menu(false));
 $('meten').onclick = () => JefSleep.measure();
 $('cam').addEventListener('click', () => menu(true));   // you see it switch
 addEventListener('keydown', (e) => { if (e.key === 'm' && !/INPUT|SELECT/.test(e.target.tagName)) menu($('menu').hidden); });
@@ -495,6 +497,7 @@ async function start() {
 }
 cv.addEventListener('click', () => {
   if (!$('menu').hidden) return menu(false);
+  if (JefStem.stop()) return;
   if (JefSleep.wake()) return void fullscreen();
   if (!running) return;
   fullscreen();

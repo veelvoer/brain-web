@@ -63,6 +63,7 @@ button[data-i] { display: inline-flex; align-items: center; justify-content: cen
 button[data-i][hidden] { display: none; }
 button[data-i]::before { content: ''; flex: none; width: 18px; height: 18px; background: currentColor; -webkit-mask: var(--i) center / contain no-repeat; mask: var(--i) center / contain no-repeat; }
 [data-i="activity"] { --i: url(icons/activity.svg); }
+[data-i="mic"] { --i: url(icons/mic.svg); }
 [data-i="webcam"] { --i: url(icons/webcam.svg); }
 [data-i="scan-face"] { --i: url(icons/scan-face.svg); }
 [data-i="credit-card"] { --i: url(icons/credit-card.svg); }

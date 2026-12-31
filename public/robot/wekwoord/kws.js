@@ -39,6 +39,7 @@ self.JefKws = (() => {
       first = false;
     }
     // ---- the network: causal convolutions, each remembers just the past it needs
+    const KEEP = 32, LAGS = [0, 6, 12, 20], hid = new Float32Array(KEEP * C); let logit = 0;
     const inp = [new Float32Array(NM), new Float32Array(NM), new Float32Array(NM)]; let t = 0;
     const layers = h.dil.map((d, i) => ({ d, n: (K - 1) * d + 1, ring: new Float32Array(((K - 1) * d + 1) * C), dw: w['d' + i], db: w['db' + i], pw: w['p' + i], pb: w['pb' + i] }));
     const x = new Float32Array(C), y = new Float32Array(C), a = w.a, ab_ = w.ab, o = w.o, ob = w.ob;
@@ -52,17 +53,25 @@ self.JefKws = (() => {
         for (let c = 0; c < C; c++) x[c] += pb[c];
         for (let j = 0; j < C; j++) { const v = y[j]; if (v <= 0) continue; const q = j * C; for (let c = 0; c < C; c++) x[c] += pw[q + c] * v; }
       }
-      let s = ob[0]; for (let c = 0; c < C; c++) if (x[c] > 0) s += o[c] * x[c];
-      t++; return 1 / (1 + Math.exp(-s));
+      const at = (t % KEEP) * C;
+      let s = ob[0]; for (let c = 0; c < C; c++) { const v = x[c] > 0 ? x[c] : 0; hid[at + c] = v; s += o[c] * v; }
+      t++; return logit = s;
     }
+    const prob = (s) => 1 / (1 + Math.exp(-s));
+    // What the network "thinks" now and a moment ago: the numbers that your own voice is learned from (leer.js).
+    function emb(out, at) { LAGS.forEach((l, i) => { const q = ((t - 1 - l + 2 * KEEP) % KEEP) * C; for (let c = 0; c < C; c++) out[at + i * C + c] = hid[q + c]; }); }
     return {
-      h,
-      reset() { have = 0; first = true; t = 0; for (const l of layers) l.ring.fill(0); for (const v of inp) v.fill(0); },
+      h, feat, dim: LAGS.length * C, bands: NM, emb, get logit() { return logit; },
+      reset() { have = 0; first = true; t = 0; hid.fill(0); for (const l of layers) l.ring.fill(0); for (const v of inp) v.fill(0); },
       // each(score) is called for every 20 ms
+      // sound -> only the bands, without the network
+      bandsOf(s) { have = 0; first = true; const n = Math.max(0, Math.floor((s.length - WIN) / HOP) + 1), out = new Float32Array(n * NM); for (let i = 0; i < n; i++) { wave.set(s.subarray(i * HOP, i * HOP + WIN)); bands(); out.set(feat, i * NM); } first = true; return out; },
+      // one step from stored bands
+      stepBands(f, at) { feat.set(f.subarray(at, at + NM)); return net(); },
       feed(s, each) {
         for (let i = 0; i < s.length;) {
           const n = Math.min(WIN - have, s.length - i); wave.set(s.subarray(i, i + n), have); have += n; i += n;
-          if (have === WIN) { bands(); each(net()); wave.copyWithin(0, HOP); have = WIN - HOP; }
+          if (have === WIN) { bands(); each(prob(net())); wave.copyWithin(0, HOP); have = WIN - HOP; }
         }
       },
     };
