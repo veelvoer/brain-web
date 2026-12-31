@@ -38,9 +38,9 @@ window.JefNet = (() => {
   // What a command printed is only readable here: the server passes it on encrypted.
   async function decrypt(k, text) {
     const nonce = text.slice(0, 32), data = text.length > 32 ? bytes(text.slice(32)) : new Uint8Array();
-    for (let i = 0; i * 32 < data.length; i++) {
-      const pad = new Uint8Array(await crypto.subtle.sign('HMAC', k.secret, enc(`${nonce}|${i}`)));
-      for (let j = 0; j < 32 && i * 32 + j < data.length; j++) data[i * 32 + j] ^= pad[j];
+    for (let from = 0; from * 32 < data.length; from += 256) {   // in batches: a screenshot has thousands of blocks
+      const pads = await Promise.all(Array.from({ length: Math.min(256, Math.ceil(data.length / 32) - from) }, (_, i) => crypto.subtle.sign('HMAC', k.secret, enc(`${nonce}|${from + i}`))));
+      pads.forEach((p, i) => { const pad = new Uint8Array(p), at = (from + i) * 32; for (let j = 0; j < 32 && at + j < data.length; j++) data[at + j] ^= pad[j]; });
     }
     return new TextDecoder().decode(data);
   }
@@ -52,7 +52,7 @@ window.JefNet = (() => {
   let actions = tidy(stored(LIST).lijst), have = '', old = false, fetching = false, changed = [];
   if (!actions.length) actions = tidy(BASIC);
   // Free commands: only when the owner switched them on at the PC (an extra line in its signed list). null = off.
-  const tidyFree = (l) => { const f = (Array.isArray(l) ? l : []).find((a) => Array.isArray(a) && a[0] === '*vrij'); return f ? { term: String(f[1]), click: String(f[2]).includes('k'), apps: (Array.isArray(f[3]) ? f[3] : []).map(String).slice(0, 60) } : null; };
+  const tidyFree = (l) => { const f = (Array.isArray(l) ? l : []).find((a) => Array.isArray(a) && a[0] === '*vrij'); return f ? { term: String(f[1]), click: String(f[2]).includes('k'), box: String(f[2]).includes('2'), apps: (Array.isArray(f[3]) ? f[3] : []).map(String).slice(0, 60) } : null; };
   let free = tidyFree(stored(LIST).lijst);
   function setActions(l) { free = tidyFree(l); const n = tidy(l); if (JSON.stringify(n) === JSON.stringify(actions)) return; actions = n; for (const f of changed) f(); }
   async function fetchList(code, k, stamp) {
@@ -115,17 +115,18 @@ window.JefNet = (() => {
   }
 
   // Only plain visible characters, so that what is on the screen is what runs. The same rule as on the PC.
-  const isCommand = (c) => typeof c === 'string' && /^[!-~\u00c0-\u024f]([ -~\u00c0-\u024f]{0,298}[!-~\u00c0-\u024f])?$/.test(c);
-  // Signs and sends exactly this command (with name: keep it as an action instead of running it). onWait('klik'|'bezig') while the PC is at it.
+  const isCommand = (c) => typeof c === 'string' && /^[!-~\u00c0-\u024f]([ -~\u00c0-\u024f]{0,998}[!-~\u00c0-\u024f])?$/.test(c);
+  // Signs and sends exactly this command (with name: keep it as an action instead of running it).
+  // mode: 'kijk' | 'kijk2' (nothing asked) | 'ja' (spoken yes and face) | 'klik' (a click on the PC). The PC decides what each allows; '' for an older PC. onWait('klik'|'bezig') while the PC is at it.
   // -> { result, out } or null when the PC cannot be reached
-  async function command(cmd, name, onWait, stopped = () => false) {
+  async function command(cmd, name, onWait, stopped = () => false, mode = '') {
     if (!isCommand(cmd)) return { result: 'fout', out: '' };
     acting++;
     try {
       const now = await ask(); if (!now) return null;
       if (stopped()) return { result: 'gestopt', out: '' };
-      const id = random(), parts = name ? ['bewaar', id, name, cmd] : ['vrij', id, cmd];
-      let ask_ = id, a = await post({ kanaal: now.k.channel, id, t: 'vrij', cmd, ...(name ? { naam: name } : {}), nonce: now.nonce, mac: await sign(now.k, 'gsm', ...parts, now.nonce) }, 17000);
+      const id = random(), parts = name ? ['bewaar', id, name, cmd] : mode ? ['vrij2', id, mode, cmd] : ['vrij', id, cmd];
+      let ask_ = id, a = await post({ kanaal: now.k.channel, id, t: 'vrij', cmd, ...(name ? { naam: name } : {}), ...(mode && !name ? { modus: mode } : {}), nonce: now.nonce, mac: await sign(now.k, 'gsm', ...parts, now.nonce) }, 17000);
       for (let end = Date.now() + 125000, missed = 0; ;) {
         const good = a && typeof a.uit === 'string' && await real(now.k, a.mac, 'pc', 'vrij', ask_, a.uitslag, a.toestand, a.uit);
         if (good) { missed = 0; set(a.toestand); if (a.uitslag !== 'klik' && a.uitslag !== 'bezig') return { result: a.uitslag, out: a.uit ? await decrypt(now.k, a.uit) : '' }; onWait(a.uitslag); }

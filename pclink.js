@@ -4,7 +4,7 @@
 // it sees who is there and can drop messages, but it cannot make up an unlock or a fake "PC is open".
 //   phone: POST /api/jef     { kanaal, id, t: 'vraag' }  or  { ..., t: 'doe', actie, nonce, mac }  -> the PC's signed answer
 //          { ..., t: 'lijst' } -> the signed names of the actions this PC allows (never the commands)
-//          { ..., t: 'vrij', cmd, naam?, nonce, mac } -> a signed command the owner approved; { ..., t: 'taak', taak } -> how it went (output encrypted)
+//          { ..., t: 'vrij', cmd, naam?, modus?, nonce, mac } -> a signed command (modus: how it was approved; the PC decides what that allows); { ..., t: 'taak', taak } -> how it went (output encrypted)
 //   PC:    POST /api/jef/pc  Authorization: Bearer <token>, { antwoorden: [...] }  -> { berichten: [...] } (long poll)
 //   webcam: PC POST /api/jef/cam (same token): {} waits until the phone's camera is on -> { aan }; { id, sdp, mac } -> { aan, antwoord, mac }.
 //          The phone's side goes through POST /api/webcam (camPhone). Connection data only, signed by both ends: the video never comes here.
@@ -14,9 +14,9 @@ const path = require('path');
 const crypto = require('crypto');
 
 const HEX32 = /^[0-9a-f]{32}$/, HEX64 = /^[0-9a-f]{64}$/;
-const STATES = ['open', 'slot', 'onbekend'], RESULTS = ['ok', 'fout', 'verlopen', 'wacht', 'onbekend', 'weg', 'slot', 'niets', 'klik', 'bezig', 'nee', 'geenklik', 'tijd', 'uit', 'bezet'];
+const STATES = ['open', 'slot', 'onbekend'], RESULTS = ['ok', 'fout', 'verlopen', 'wacht', 'onbekend', 'weg', 'slot', 'niets', 'klik', 'bezig', 'nee', 'geenklik', 'tijd', 'uit', 'bezet', 'vraag', 'vraagk', 'terminal', 'nooit'];
 const ACTION = /^(open|slot|a:[a-z0-9][a-z0-9-]{0,23})$/;   // a:<name>: the PC looks the name up in its own list
-const COMMAND = /^[ -~\u00c0-\u024f]{1,300}$/, OUTPUT = /^[0-9a-f]{0,16000}$/;
+const COMMAND = /^[ -~\u00c0-\u024f]{1,1000}$/, OUTPUT = /^[0-9a-f]{0,620000}$/, MODES = ['kijk', 'kijk2', 'ja', 'klik'];
 const okSdp = (x) => typeof x === 'string' && x.length > 0 && x.length < 16000;
 const MAX_CHANNELS = 4, MAX_WAITING = 16;
 
@@ -46,12 +46,12 @@ function createPcLink({ bad, readBody, sendJson, clientIp, stateDir, holdMs = 20
 
   async function phone(req, res) {
     limit('phone', 240);
-    const b = await readBody(req, 2000);
+    const b = await readBody(req, 6000);
     if (!b || !HEX64.test(b.kanaal) || !HEX32.test(b.id)) throw bad('Bad request');
     let m;
     if (b.t === 'vraag' || b.t === 'lijst') m = { id: b.id, t: b.t };
     else if (b.t === 'doe' && typeof b.actie === 'string' && ACTION.test(b.actie) && HEX32.test(b.nonce) && HEX64.test(b.mac)) m = { id: b.id, t: 'doe', actie: b.actie, nonce: b.nonce, mac: b.mac };
-    else if (b.t === 'vrij' && typeof b.cmd === 'string' && COMMAND.test(b.cmd) && (b.naam === undefined || (typeof b.naam === 'string' && b.naam.length <= 40)) && HEX32.test(b.nonce) && HEX64.test(b.mac)) m = { id: b.id, t: 'vrij', cmd: b.cmd, ...(b.naam ? { naam: b.naam } : {}), nonce: b.nonce, mac: b.mac };
+    else if (b.t === 'vrij' && typeof b.cmd === 'string' && COMMAND.test(b.cmd) && (b.naam === undefined || (typeof b.naam === 'string' && b.naam.length <= 40)) && (b.modus === undefined || MODES.includes(b.modus)) && HEX32.test(b.nonce) && HEX64.test(b.mac)) m = { id: b.id, t: 'vrij', cmd: b.cmd, ...(b.naam ? { naam: b.naam } : {}), ...(b.modus ? { modus: b.modus } : {}), nonce: b.nonce, mac: b.mac };
     else if (b.t === 'taak' && HEX32.test(b.taak)) m = { id: b.id, t: 'taak', taak: b.taak };
     else throw bad('Bad request');
     if (m.t === 'doe' || m.t === 'vrij') limit('doe', 60);
@@ -119,7 +119,7 @@ function createPcLink({ bad, readBody, sendJson, clientIp, stateDir, holdMs = 20
   async function pc(req, res) {
     const c = paired(req);
     limit(c, 900);
-    const b = await readBody(req, 40000);
+    const b = await readBody(req, 900000);   // a screenshot he asked for, encrypted
     for (const a of (Array.isArray(b.antwoorden) ? b.antwoorden : []).slice(0, MAX_WAITING)) {
       const done = a && c.waiting.get(a.id);
       if (!done || !HEX64.test(a.mac)) continue;

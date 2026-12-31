@@ -37,38 +37,68 @@ window.JefActs = (() => {
       return who.ok ? one(id) : who;
     });
   }
-  // ---------- a command he wrote on the spot ----------
-  const TIME = 30000;   // ms for your yes, and again for your face
-  const FREE = { ...WHY, weg: 'Dat programma vind ik niet op je pc.', nee: 'Er is niet geklikt op je pc, dus ik deed het niet.', geenklik: 'Dit is te riskant voor alleen je stem, en je pc kan geen klikvenster tonen. Installeer daar zenity.', tijd: 'Het duurde te lang, dus je pc heeft het gestopt.', uit: 'Vrije commando\'s staan uit op je pc.', bezet: 'Je pc is nog met het vorige commando bezig.', gestopt: 'Oké, gestopt.' };
-  // ui: confirm(question, ms, test) -> yes | false | null (you said something else), show(cmd, why), status(text), output(text), tell(text), stopped()
-  async function free(cmd, why, ui) {
-    if (!JefNet.free) return { ok: false, text: FREE.uit };
-    if (!JefNet.isCommand(cmd)) return { ok: false, text: 'Dat commando klopt niet, dus ik doe het niet.' };
-    ui.show(cmd, why);
-    if (!(await ui.confirm(`${why} Je ziet het op je scherm. Zeg ja of nee.`, TIME))) return { ok: false, text: 'Oké, ik doe het niet.', calm: true };
-    ui.status('Even je gezicht controleren…');
-    const t0 = performance.now(), who = await JefUnlock.verify('ik voer het niet uit');
-    if (!who.ok) return who;
-    if (ui.stopped()) return { ok: false, text: FREE.gestopt, calm: true };
-    if (performance.now() - t0 > TIME) return { ok: false, text: 'Dat duurde te lang, dus ik voer het niet uit.' };
-    ui.status('Naar je pc…');
-    let asked = false;
-    const wait = (s) => { ui.status(s === 'klik' ? 'Klik op je pc om het toe te laten.' : 'Je pc is bezig…', true); if (s === 'klik' && !asked) { asked = true; ui.tell('Hiervoor moet je op je pc klikken.'); } };
-    const r = await JefNet.command(cmd, '', wait, ui.stopped);
-    if (!r) return { ok: false, text: JefUnlock.unreachable() };
-    ui.output(r.out);
-    if (r.result !== 'ok') return { ok: false, text: FREE[r.result] || FREE.fout };
-    const f = JefNet.free;
-    if (r.out) return { ok: true, text: 'Gelukt. Het antwoord staat op je scherm.' };   // never spoken: a voice would send it to the server
-    const name = keepName(why);
-    if (asked || !f || !f.click || !name || !(cmd === f.term || f.apps.includes(cmd))) return { ok: true, text: 'Gelukt.' };
-    const keep = await ui.confirm(`Gelukt. Zal ik dit bewaren als actie?`, 15000);
-    if (!keep) return { ok: true, text: keep === null ? '' : 'Oké.', calm: true };
-    asked = false;
-    const k = await JefNet.command(cmd, name, wait);
-    return k && k.result === 'ok' ? { ok: true, text: 'Bewaard als actie.' } : { ok: false, text: k ? (k.result === 'nee' ? 'Er is niet geklikt op je pc, dus ik bewaarde het niet.' : FREE[k.result] || FREE.fout) : JefUnlock.unreachable() };
+  // ---------- commands he writes on the spot, one after the other until your question is answered ----------
+  // Looking and controlling is never asked: the PC runs it in a sandbox that cannot change anything, or as one of its own fixed actions.
+  // Changing files: your yes and your face. Everything else (installing, sudo, settings): a click on the PC.
+  const TIME = 30000, STEPS = 8, KNOWN = 120000;   // ms for your yes; most steps for one question; how long your face stays known
+  const FREE = { ...WHY, weg: 'Dat programma vind ik niet op je pc.', nee: 'Er is niet geklikt op je pc, dus ik deed het niet.', geenklik: 'Daarvoor moet je op je pc klikken, maar hij kan geen venster tonen. Installeer daar zenity.', tijd: 'Het duurde te lang, dus je pc heeft het gestopt.', uit: 'Vrije commando\'s staan uit op je pc.', bezet: 'Je pc is nog met het vorige commando bezig.', gestopt: 'Oké, gestopt.', nooit: 'Dat doe ik nooit met een commando. Openen kan alleen met je kaart of je gezicht.', terminal: 'Ik heb een terminal geopend op je pc. Typ daar je wachtwoord.' };
+  const GOON = ['ok', 'fout', 'tijd', 'weg'];   // he sees these and may try something else
+  // Your screen and clipboard are only read when your own words ask for it.
+  const PRIVATE = [[/^jef scherm/, /scherm|schermafbeelding|screenshot|venster|melding|zie je|kijk/i], [/^jef klembord/, /klembord|clipboard|gekopieerd|kopieerde|geplakt|plakken/i]];
+  let faceAt = -1e9;
+  // ui: confirm(question, ms), show(cmd, why, asks), status(text, sent), output(text), tell(text), stopped(), brain(extra) -> the next step or the answer
+  async function one_(j, text, ui, seen) {
+    const f = JefNet.free, cmd = j.cmd, why = j.answer;
+    if (!f) return { end: FREE.uit };
+    if (!JefNet.isCommand(cmd)) return { end: 'Dat commando klopt niet, dus ik doe het niet.' };
+    let mode = !f.box ? '' : j.soort === 'klik' || j.soort === 'ja' ? j.soort : seen ? 'kijk2' : 'kijk';
+    if (mode.startsWith('kijk') && PRIVATE.some(([c, t]) => c.test(cmd) && !t.test(text))) mode = 'ja';
+    ui.show(cmd, why, mode);
+    let told = false;
+    const wait = (s) => { ui.status(s === 'klik' ? 'Klik op je pc om het toe te laten.' : 'Je pc is bezig…', true); if (s === 'klik' && !told) { told = true; ui.tell('Hiervoor moet je op je pc klikken.'); } };
+    for (let i = 0; i < 3; i++) {
+      if (mode === 'ja' || mode === '') {
+        if (!(await ui.confirm(`${why} Je ziet het op je scherm. Zeg ja of nee.`, TIME))) return { end: 'Oké, ik doe het niet.', calm: true };
+        if (performance.now() - faceAt > KNOWN) {
+          ui.status('Even je gezicht controleren…');
+          const t0 = performance.now(), who = await JefUnlock.verify('ik voer het niet uit');
+          if (!who.ok) return { end: who.text };
+          if (performance.now() - t0 > TIME) return { end: 'Dat duurde te lang, dus ik voer het niet uit.' };
+          faceAt = performance.now();
+        }
+      }
+      if (ui.stopped()) return { end: FREE.gestopt, calm: true };
+      ui.status('Naar je pc…', true);
+      const r = await JefNet.command(cmd, '', wait, ui.stopped, mode);
+      if (!r) return { end: JefUnlock.unreachable() };
+      // The PC could not do it in the sandbox; nothing was changed there. Now ask.
+      if (r.result === 'vraag' && mode.startsWith('kijk')) { mode = 'ja'; continue; }
+      if (r.result === 'vraagk' && mode.startsWith('kijk')) { mode = 'klik'; continue; }
+      return r;
+    }
+    return { end: FREE.fout };
   }
-  // The same tidying as Acties.schoon on the PC: letters, digits and a little punctuation.
-  const keepName = (why) => why.replace(/^(ik|dit|dat)\s+/i, '').replace(/[^A-Za-z0-9\u00c0-\u024f .,+&'-]/g, ' ').split(/\s+/).filter(Boolean).join(' ').slice(0, 40).trim().replace(/[ .,]+$/, '').replace(/^./, (c) => c.toUpperCase());
-  return { find, label, run, voice, free, plain };
+  async function task(first, text, ui) {
+    if (!JefNet.free) return { ok: false, text: FREE.uit };
+    const did = []; let j = first, seen = false;
+    for (let n = 0; n < STEPS; n++) {
+      const r = await one_(j, text, ui, seen);
+      if (r.end) return { ok: false, text: r.end, calm: r.calm };
+      if (r.result === 'terminal') return { ok: true, text: FREE.terminal };
+      if (!GOON.includes(r.result)) return { ok: false, text: FREE[r.result] || FREE.fout };
+      if (ui.stopped()) return { ok: false, text: FREE.gestopt, calm: true };
+      if (r.result === 'ok' && !r.out && !j.meer) return { ok: true, text: j.answer || 'Gelukt.' };
+      const image = /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(r.out || '');
+      if (image) { ui.status('Ik bekijk je scherm…', true); const a = await ui.brain({ beeld: image[1], scherm: true }); return { ok: true, text: a.answer, mood: a.mood, audio: a.audio, read: true }; }
+      ui.output(r.out); ui.status('Even lezen…');
+      seen = seen || !!r.out;
+      did.push({ cmd: j.cmd, soort: j.soort || 'kijk', stand: r.result, uit: r.out });
+      const next = await ui.brain({ stappen: did.slice(-5) });
+      if (!next.cmd) return { ok: next.ok !== false, text: next.answer, mood: next.mood, audio: next.audio, read: true };
+      if (ui.stopped()) return { ok: false, text: FREE.gestopt, calm: true };
+      j = next;
+    }
+    return { ok: false, text: 'Dit vraagt te veel stappen. Ik ben gestopt. Zeg gerust hoe ik verder moet.' };
+  }
+  return { find, label, run, voice, task, plain };
 })();
