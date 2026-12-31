@@ -53,7 +53,7 @@ window.JefVision = (() => {
       badge.prepend(pic); label.textContent = '\u25CF 1 foto verstuurd';
       return data;
     } catch (_) { done(); return null; }
-    finally { if (sharper && track.readyState === 'live' && !JefCam.on) track.applyConstraints({ facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } }).catch(() => {}); }
+    finally { if (sharper && track.readyState === 'live' && !JefCam.on) track.applyConstraints({ facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 15 } }).catch(() => {}); }
   }
   return { wants, shot, done };
 })();

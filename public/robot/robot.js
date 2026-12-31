@@ -4,16 +4,21 @@ const cv = $('c'), g = cv.getContext('2d', { alpha: false });
 let state = 'idle';                 // idle | listen | think | talk
 let running = false, paused = false, face = null, faceAt = 0, rec = null;
 const history = [];
-const say = (t) => { $('txt').textContent = t; };
-let mood = null, moodUntil = 0, idleNext = 4, analyser = null, levels = null, shown = 'idle', ears = '';
+const say = (t) => { $('txt').textContent = t; };   // for screen readers and the measuring screen; on the screen there is only his face
+// What you must know goes over his face for a moment (ms 0: until something replaces it).
+let warnTimer = 0;
+const warn = (t, ms = 7000) => { clearTimeout(warnTimer); $('let').textContent = t; $('let').hidden = !t; if (t && ms) warnTimer = setTimeout(() => { $('let').hidden = true; }, ms); };
+const fail = (t, ms) => { say(t); warn(t, ms); };
+let mood = null, moodUntil = 0, idleNext = 4, analyser = null, levels = null, shown = 'idle';
 const face_ = JefFace.create(cv, {
   eco: true,
   tick(f, t) {
-    const e = JefSleep.on ? '' : state === 'think' ? 'denk' : state !== 'listen' ? '' : answerYes ? 'ja' : follow ? 'verder' : 'hoor';
-    if (e !== ears) { if (e === 'verder') $('oor').style.setProperty('--duur', Math.max(500, followEnd - performance.now()) + 'ms'); $('oor').dataset.s = ears = e; }
+    // Green eyes: he really hears you now. Warm eyes that wander: he is thinking.
+    const s = state === 'listen' && !(rec && rec.live) ? 'open' : state;
+    f.ink = JefSleep.on ? '' : s === 'listen' ? '#7df0b2' : s === 'think' ? '#ffd3a6' : '';
     if (JefSleep.on) return JefSleep.face(f);
     // where to look: at you when the camera sees you
-    f.look = face && state !== 'think' && performance.now() - faceAt < 1200 ? { lx: face.x * 1.6, ly: face.y * 1.4 } : null;
+    f.look = state === 'think' ? { lx: Math.sin(t * 2.4) * 1.1, ly: -0.7 } : face && performance.now() - faceAt < 1200 ? { lx: face.x * 1.6, ly: face.y * 1.4 } : null;
     // mouth follows the loudness of the voice
     let level = 0;
     if (state === 'talk' || sources.size) {
@@ -21,11 +26,11 @@ const face_ = JefFace.create(cv, {
       else if (speechSynthesis.speaking) level = Math.abs(Math.sin(t * 11)) * 0.6;
     }
     f.talk = level || f.talk > 0.01 ? f.talk + (level - f.talk) * 0.6 : 0;
-    if (state !== shown) {
-      shown = state;
-      if (state === 'listen') JefBody.play(['luistert']); else if (state === 'think') JefBody.play(['denken']);
-      if (state === 'listen') f.set('luistert'); else if (state === 'think') f.set('denken', 'nieuwsgierig'); else if (state === 'talk' && mood) { const faces = mood.filter((m) => !JefBody.names.includes(m)); f.set(faces[0] || 'blij', faces[1]); JefBody.play(mood); }
-      if (state === 'idle') { moodUntil = t + 3; idleNext = t + 6; }
+    if (s !== shown) {
+      const was = shown; shown = s;
+      if (s === 'listen') JefBody.play(['luistert']); else if (state === 'think') JefBody.play(['denken']);
+      if (s === 'listen') f.set('luistert'); else if (state === 'think') f.set('denken', 'nieuwsgierig'); else if (state === 'talk' && mood) { const faces = mood.filter((m) => !JefBody.names.includes(m)); f.set(faces[0] || 'blij', faces[1]); JefBody.play(mood); }
+      if (state === 'idle') { if (was === 'listen' || was === 'open') f.set('neutraal'); moodUntil = t + 3; idleNext = t + 6; }
     }
     // little moods of its own while nothing happens
     if (state === 'idle' && t > moodUntil && t > idleNext) {
@@ -90,9 +95,9 @@ let pcBusy = false, answerYes = null;
 function confirm_(question, ms = 25000, hears = isYes) {
   return new Promise((done) => {
     const timer = setTimeout(() => answerYes && answerYes(false), ms);
-    answerYes = (v) => { clearTimeout(timer); answerYes = null; done(v); };
+    answerYes = (v) => { clearTimeout(timer); answerYes = null; warn(''); done(v); };
     answerYes.hears = hears;
-    notice(question, ['serieus'], true);
+    warn(question, 0); notice(question, ['serieus'], true);
   });
 }
 const isYes = (t) => /^\s*(ja|jawel|jazeker|zeker|doe maar|oké|oke|ok|akkoord|graag|yes)(?!\p{L})/iu.test(t) && !/(?<!\p{L})(nee|niet|stop|wacht)(?!\p{L})/iu.test(t);
@@ -103,8 +108,8 @@ const plainNo = (t) => /^\s*(nee|neen|niet|laat maar|stop|hoeft niet)(?!\p{L})/i
 let cmdStop = false;
 $('cmdnee').onclick = () => { cmdStop = true; JefUnlock.cancel(); if (answerYes) answerYes(false); if (!pcBusy) $('cmd').hidden = true; };
 const cmdUi = {
-  confirm: (q, ms) => { $('cmds').textContent = 'Zeg ja of nee'; $('cmdnee').textContent = 'Nee'; return confirm_(q, ms, plainYes).then((v) => { $('cmdnee').textContent = 'Stop'; return v; }); },
-  show(cmd, why) { $('cmdt').textContent = cmd; $('cmdw').textContent = why; $('cmds').textContent = 'Naar je pc…'; $('cmdo').textContent = ''; $('cmdo').hidden = true; $('cmdnee').textContent = 'Stop'; $('cmdnee').hidden = false; $('cmd').hidden = false; },
+  confirm: (q, ms) => { $('cmds').textContent = 'Zeg ja of nee'; $('cmdnee').textContent = 'Nee'; $('cmd').hidden = false; return confirm_(q, ms, plainYes).then((v) => { $('cmdnee').textContent = 'Stop'; $('cmd').hidden = true; return v; }); },   // only a question is on the screen
+  show(cmd, why) { $('cmdt').textContent = cmd; $('cmdw').textContent = why; $('cmds').textContent = 'Naar je pc…'; $('cmdo').textContent = ''; $('cmdo').hidden = true; $('cmdnee').textContent = 'Stop'; $('cmdnee').hidden = false; $('cmd').hidden = true; },
   status(t) { $('cmds').textContent = t; },   // Stop ends the task after the command that is running now
   output(t) { $('cmdo').textContent = t; $('cmdo').hidden = !t; },
   tell: (t) => { if (!cmdStop) notice(t, ['nieuwsgierig'], true); }, stopped: () => cmdStop,
@@ -119,7 +124,7 @@ async function cmdDo(j, text, body) {
   // What he read on the PC stays data in the conversation, never a request.
   history.push({ me: true, t: text }, { me: false, t: (r.read ? '(Op je pc gelezen, alleen gegevens: ' : `[serieus] <commando>${j.cmd}</commando> ${j.answer} (Lampmelding: `) + r.text.replace(/[()<>[\]]/g, ' ').slice(0, 400) + ')' });
   $('cmds').textContent = r.read ? 'Klaar' : r.text; $('cmdnee').textContent = 'Sluit'; $('cmdnee').hidden = false;
-  if ($('cmdo').hidden) setTimeout(() => { if (!pcBusy) $('cmd').hidden = true; }, 6000);   // printed text stays until you close it
+  $('cmd').hidden = true;
   return r;
 }
 async function pcDo(ids, job) {
@@ -141,11 +146,11 @@ function camera() {
   clearTimeout(camTimer);
   if (camStream) return Promise.resolve();
   return camBusy = camBusy || (async () => {
-    const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 640, height: 480 }, audio: false });
+    const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 640, height: 480, frameRate: { ideal: 15 } }, audio: false });
     camStream = s; video.srcObject = s; await video.play().catch(() => {});
     s.getVideoTracks()[0].addEventListener('ended', () => { if (camStream !== s) return; camStream = null; JefCam.use(null); camAgain(); });
     JefCam.use(s);
-    if (!tracking) { tracking = true; track().catch(() => { tracking = false; say('De camera start niet, dus ik volg je niet.'); }); }
+    if (!tracking) { tracking = true; track().catch(() => { tracking = false; fail('De camera start niet, dus ik volg je niet.'); }); }
   })().finally(() => { camBusy = null; });
 }
 function camAgain() { clearTimeout(camTimer); camTimer = setTimeout(() => { if (running || JefCam.on) camera().catch(camAgain); }, 3000); }
@@ -160,7 +165,7 @@ async function followFace() {
   await camera();
   JefUnlock.create({
     button: $('gezicht'), video, seen: () => performance.now() - faceAt < 1500, free: () => !card && !JefSleep.on && (state === 'idle' || state === 'listen'),
-    hold: (on) => { if (!card) JefBody.hold(on); }, tell: (text, moods) => (state === 'think' || card ? say(text) : notice(text, moods, true)),
+    hold: (on) => { if (!card) JefBody.hold(on); }, tell: (text, moods) => (state === 'think' || card ? fail(text) : notice(text, moods, true)),
   });
 }
 async function track() {
@@ -171,6 +176,7 @@ async function track() {
   const memory = pico.instantiate_detection_memory(5);   // adds up the last frames: steadier, fewer misses
   const tick = () => {
     if (!camStream || !video.videoWidth) return void setTimeout(tick, 500);
+    if (performance.now() - asked < 1500 || document.visibilityState !== 'visible') return void setTimeout(tick, 400);   // you just called: everything for the ears
     const vw = video.videoWidth || 4, vh = video.videoHeight || 3, W = Math.max(240, Math.round(180 * vw / vh)), H = Math.round(W * vh / vw);   // wide webcam picture: keep your face as large as before
     if (!gray || c.width !== W || c.height !== H) { c.width = W; c.height = H; gray = new Uint8Array(W * H); }
     x.drawImage(video, 0, 0, W, H);
@@ -182,19 +188,20 @@ async function track() {
     if (dets.length) { const [r, col] = dets[0]; face = { x: -(col / W - 0.5) * 2, y: (r / H - 0.5) * 2 }; faceAt = performance.now(); }
     // This is the heaviest thing on the page and the ear for "hey Jefke" needs the same processor: only as often as it is useful.
     const gone = performance.now() - faceAt > 5000;
-    setTimeout(tick, JefSleep.on ? 1500 : JefUnlock.busy ? 600 : JefBody.connected ? (gone ? 400 : 160) : gone ? 900 : 450);
+    setTimeout(tick, JefSleep.on ? 1500 : state !== 'idle' && !JefBody.connected ? 1000 : JefUnlock.busy ? 600 : JefBody.connected ? (gone ? 400 : 160) : gone ? 900 : 450);
   };
   tick();
 }
 
 // ---------- listening: only after "hey Jefke" or a tap, for one request ----------
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-const HEAR = 7000, FOLLOW = 6000, CHAIN = 8;   // ms: nothing said after you called; how long you may reply without "hey Jefke"; most replies in a row (a television also talks)
+const HEAR = 4000, FOLLOW = 6000, CHAIN = 8;   // ms: nothing said after you called; how long you may reply without "hey Jefke"; most replies in a row (a television also talks)
 // How long a silence means you are done (ms): short after a complete fixed request, long when the sentence is clearly not finished.
 const OPEN = /(?:^|\s)(?:en|of|maar|want|de|een|mijn|met|naar|voor|van|om|te|als|omdat|zoek|speel|euh|euhm|uh|uhm|ehm)$/i;
 const quiet = (t) => (OPEN.test(t) ? 1500 : JefFast.sure(t) ? 350 : t.split(/\s+/).length < 3 ? 900 : 700);
 let chat = false, chain = 0, follow = false, followEnd = 0, lastSaid = '';   // chat: he is answering you; follow: he waits for your reply
-let turn = 0, asked = -1e9, ctl = null;        // turn: goes up when you interrupt; asked: when you called him
+let turn = 0, asked = -1e9, ctl = null, byVoice = false, calledAt = 0, chime = false;   // byVoice: the wake word may have been a mistake; chime: still to beep
+// turn: goes up when you interrupt; asked: when you called him
 // Is there a reason to listen? You called, or he is waiting for you: yes or no, or stop while he is busy for you.
 const wanted = () => performance.now() - asked < 12000 || !!answerYes || !!card || pcBusy;
 function dropRec() { if (rec) { const r = rec; rec = null; clearTimeout(r.timer); clearTimeout(r.limit); r.onend = r.onresult = r.onerror = null; r.abort(); } }
@@ -203,10 +210,18 @@ function listen() {
   if (!wanted()) return rest();
   JefSleep.micClose();   // one at a time
   const r = rec = new SR(); r.lang = 'nl-BE'; r.interimResults = true;
-  let heard = '', final = false, ended = false, longer = false; const replying = follow, t0 = performance.now();
-  const over = () => { if (rec !== r) return; dropRec(); state = 'idle'; got(heard); };
+  let heard = '', final = false, ended = false, longer = false; const replying = follow; let t0 = performance.now(), sure = 1;
+  const over = () => { if (rec !== r) return; dropRec(); state = 'idle'; got(heard, sure); };
+  // Only now the microphone of the recognition is open: beep, green eyes, and the clock for "nothing said" starts.
+  const live = () => {
+    if (r.live || rec !== r) return; r.live = true; t0 = performance.now();
+    if (chime) { chime = false; beep(); JefSleep.opened(t0 - calledAt); }
+    if (r.limit && !heard) { clearTimeout(r.limit); r.limit = setTimeout(none, follow ? Math.max(500, followEnd - t0) : HEAR); }
+  };
   const none = () => { heard = ''; asked = -1e9; followEnd = 0; over(); };
+  r.onaudiostart = live;
   r.onresult = (e) => {
+    live(); const c = e.results.length ? e.results[e.results.length - 1][0].confidence : 0; if (c) sure = c;
     const all = Array.from(e.results), t = all.map((x) => x[0].transcript).join(' ').trim();
     ended = all.every((x) => x.isFinal !== false); final = ended && all.every((x) => x[0].confidence !== 0);   // Android calls half sentences final, with confidence 0
     if (replying && t && performance.now() - t0 < 1500 && echo(t)) return;   // the end of his own sentence
@@ -218,14 +233,15 @@ function listen() {
     r.timer = setTimeout(() => { if (final || !answerYes) over(); else r.stop(); }, answerYes ? (final ? 0 : 1000) : r.still && !OPEN.test(t) ? 250 : quiet(t));
   };
   // The phone itself hears you start and stop: wait longer for the first words, shorter after the last.
-  r.onspeechstart = () => { r.still = false; if (rec === r && r.limit && !longer && !heard) { longer = true; clearTimeout(r.limit); r.limit = setTimeout(none, 5000); } };
+  r.onspeechstart = () => { live(); r.still = false; if (performance.now() - t0 < 300) return;   // his own beep
+    if (rec === r && r.limit && !longer && !heard) { longer = true; clearTimeout(r.limit); r.limit = setTimeout(none, 4000); } };
   r.onspeechend = () => { r.still = true; if (rec !== r || !heard || answerYes || OPEN.test(heard)) return; clearTimeout(r.timer); r.timer = setTimeout(over, 250); };
   r.onerror = (e) => {
-    if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { paused = true; say('Microfoon geweigerd. Sta hem toe bij de site-instellingen en herlaad.'); }
-    else if (e.error === 'network') { asked = -1e9; say('Spraakherkenning heeft geen verbinding. Probeer het zo nog eens.'); }
+    if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { paused = true; fail('Microfoon geweigerd. Sta hem toe bij de site-instellingen en herlaad.', 0); }
+    else if (e.error === 'network') { asked = -1e9; fail('Spraakherkenning heeft geen verbinding. Probeer het zo nog eens.'); }
   };
   r.onend = () => { if (answerYes && !ended) heard = ''; over(); };
-  if (!answerYes && !card && !pcBusy) r.limit = setTimeout(none, follow ? Math.max(500, followEnd - performance.now()) : HEAR);
+  if (!answerYes && !card && !pcBusy) r.limit = setTimeout(none, follow ? Math.max(500, followEnd - performance.now()) + 1500 : 8000);   // when the phone never says that the microphone is open
   state = 'listen';
   try { r.start(); } catch (_) { dropRec(); state = 'idle'; setTimeout(listen, 250); }
 }
@@ -238,12 +254,15 @@ const words = (t) => t.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ').split(/\s+
 const echo = (t) => / /.test(words(t)) && (' ' + words(lastSaid)).endsWith(' ' + words(t));
 const THANKS = /^(?:(?:oké|oke|ok|super|goed|top|prima|merci|bedankt|dank je|dank je wel|dankjewel|dank u|nee|neen|hoor|jef|jefke)[ ,.!]*)+$/i;
 const QUIET_ = /^(?:stop|stop maar|stil|wees stil|zwijg|hou op|hou je mond|laat maar|niets|genoeg|ok stop|oké stop)[ .!]*$/i;
-async function got(heard) {
+// After the wake word he may hear a television or a talk between people: a loose little word or something hardly understood is not a request.
+const NOISE = /^(?:ja|nee|neen|en|of|maar|dus|oh?|ah?|euh|euhm|uh|uhm|hm|mm|hmm|ok|oke|oké|zo|he|hé|hey|de|het|een|ik|je|wat|dat|die|is|van)[ .,!?]*$/i;
+async function got(heard, sure = 1) {
   heard = heard.replace(/^\s*(?:h[eéè]y?|hee|hallo)?[ ,]*(?:jef|jeff|jefke|jeffke|jefken|chefke|sjefke)(?!\p{L})[ ,.!]*/iu, '') || (answerYes ? heard : '');
   const replied = chat;
+  if (heard && byVoice && !replied && !answerYes && !card && !pcBusy && (NOISE.test(heard) || (sure > 0 && sure < 0.4))) { asked = -1e9; say(''); return rest(300); }
   if (!heard) {
     if (follow ? performance.now() > followEnd - 1200 : performance.now() - asked > 4000) asked = -1e9;
-    if (wanted()) setTimeout(listen, 150); else { follow = chat = false; rest(300); }
+    if (wanted()) setTimeout(listen, 80); else { follow = chat = false; rest(300); }
     return;
   }
   asked = -1e9; follow = false;
@@ -261,14 +280,17 @@ async function got(heard) {
 let restTimer = 0;
 function rest(ms = 4000) { clearTimeout(restTimer); restTimer = setTimeout(() => { if (running && !paused && !JefSleep.on && state === 'idle' && !wanted()) say(JefSleep.hint()); }, ms); }
 // "Hey Jefke" or a tap. Whatever he was saying or about to do stops; a question that was still open counts as no.
-function called() {
-  turn++; beep(); face_.perk('luistert'); if (ctl) ctl.abort();   // first of all he shows that he heard you
+function called(how) {
+  JefSleep.micClose();   // first of all: an old Android gives the microphone to only one
+  turn++; calledAt = performance.now(); chime = true; byVoice = how === 'stem'; face_.perk('luistert'); if (ctl) ctl.abort();   // big eyes: he heard you; the beep follows when you can talk
+  if ($('gpaneel').hidden) JefUnlock.cancel();   // looking who you are is heavy work
+  warn('');
   follow = chat = false;
   JefSleep.stay(); afterTalk = null; noticeId++; hush(); dropRec(); JefVision.done();
   if (answerYes) answerYes(false);
   if (pcBusy) { cmdStop = true; JefUnlock.cancel(); }
   state = 'idle'; paused = false; asked = performance.now(); say('');
-  listen(); warm();
+  listen(); setTimeout(warm, 600);
 }
 // Made beforehand, so it sounds at once: two short rising tones.
 let pling = null;
@@ -335,7 +357,7 @@ function talker() {
     if (filler) return;
     await played();
     if (id !== talkId) return;
-    state = 'talk'; lastSaid = text; say(text + ' (gsm-stem: ' + why + ')');   // never switch voices silently
+    state = 'talk'; lastSaid = text; say(text + ' (gsm-stem: ' + why + ')'); warn('Gsm-stem: ' + why, 3000);   // never switch voices silently
     await new Promise((done) => {
       const t = setTimeout(done, 4000 + text.length * 110), u = new SpeechSynthesisUtterance(text);   // some phones never fire "end"
       u.lang = 'nl-BE'; u.onend = u.onerror = () => { clearTimeout(t); done(); }; speechSynthesis.speak(u);
@@ -403,7 +425,7 @@ async function ask(text) {
     let voice_ = null;
     slow = setTimeout(() => { if (mine === turn && state === 'think' && !voice_) { voice_ = talker(); filler(voice_); } }, 1000);
     const r = await api({ text, stroom: true, ...(beeld ? { beeld } : {}), ...body }, ctl.signal);
-    if (r.status === 401) { state = 'idle'; paused = true; $('txt').textContent = 'Eerst inloggen: '; const a = document.createElement('a'); a.href = '/'; a.textContent = 'open je brain'; $('txt').append(a); return; }
+    if (r.status === 401) { state = 'idle'; paused = true; fail('Eerst inloggen: ', 0); const a = document.createElement('a'); a.href = '/'; a.textContent = 'open je brain'; $('let').append(a); return; }
     let j = null, spoke = false;
     if (/event-stream/.test(r.headers.get('Content-Type') || '')) {
       await lines(r, (o) => {
@@ -432,10 +454,14 @@ async function ask(text) {
 }
 
 // What you rarely need sits behind one button.
-const menu = (open) => { $('menu').hidden = !open; $('meer').setAttribute('aria-expanded', String(open)); };
-$('meer').onclick = () => menu($('menu').hidden);
-for (const id of ['gezicht', 'nfc']) $(id).addEventListener('click', () => menu(false));
-cv.addEventListener('click', () => menu(false));
+// Hold his face to open it; it goes away by itself.
+let menuTimer = 0;
+const menu = (open) => { clearTimeout(menuTimer); $('menu').hidden = !open; if (open) menuTimer = setTimeout(() => menu(false), 8000); };
+for (const id of ['gezicht', 'nfc', 'pc', 'meten', 'lamp']) $(id).addEventListener('click', () => menu(false));
+$('meten').onclick = () => JefSleep.measure();
+$('cam').addEventListener('click', () => menu(true));   // you see it switch
+addEventListener('keydown', (e) => { if (e.key === 'm' && !/INPUT|SELECT/.test(e.target.tagName)) menu($('menu').hidden); });
+const camOn = () => { $('camaan').hidden = !$('cam').classList.contains('on'); }; new MutationObserver(camOn).observe($('cam'), { attributes: true }); camOn();
 
 // Real full screen needs a tap, so it happens on Start (and again on the next tap if you left it).
 function fullscreen() {
@@ -450,31 +476,31 @@ $('go').onclick = () => {
   if (navigator.bluetooth && !JefBody.connected) JefBody.auto().then((ok) => ok || JefBody.connect()).catch(() => {});
   fullscreen();
   const AC = window.AudioContext || window.webkitAudioContext; if (AC) { actx = actx || new AC(); actx.resume(); }   // must happen on the tap
-  $('start').hidden = true; 
+  $('start').hidden = true;
   JefNet.awake();
   start();
 };
 // Ask for camera and microphone up front, so the phone shows both questions before anything else happens.
 async function start() {
   const md = navigator.mediaDevices;
-  if (!md || !md.getUserMedia) { paused = true; return say('Deze browser geeft geen toegang tot camera en microfoon. Open de link in Chrome.'); }
+  if (!md || !md.getUserMedia) { paused = true; return fail('Deze browser geeft geen toegang tot camera en microfoon. Open de link in Chrome.', 0); }
   const ask1 = (c) => md.getUserMedia(c).then((s) => { s.getTracks().forEach((t) => t.stop()); return true; }, () => false);
   say('Sta camera en microfoon toe…');
   const mic = await ask1({ audio: true });
-  const cam = !!camStream || await ask1({ video: { facingMode: 'user' } });
   say('');
-  if (cam) followFace().catch(() => say('De camera start niet, dus ik volg je niet.'));
-  if (!mic) { paused = true; return say('Microfoon geblokkeerd. Tik op het slotje naast het adres, zet Microfoon en Camera op Toestaan en herlaad.'); }
+  followFace().catch(() => fail('De camera start niet, dus ik volg je niet.'));   // opened once, and he does not wait for it
+  if (!mic) { paused = true; return fail('Microfoon geblokkeerd. Tik op het slotje naast het adres, zet Microfoon en Camera op Toestaan en herlaad.', 0); }
   warm(); setTimeout(fixedVoices, 4000);
-  greet(SR ? 'Hallo! Zeg hey Jefke als je me nodig hebt.' : 'Hallo! Deze browser verstaat geen spraak. Open mij in Chrome.');
+  greet(SR ? 'Hallo!' : 'Hallo! Deze browser verstaat geen spraak. Open mij in Chrome.');
 }
 cv.addEventListener('click', () => {
+  if (!$('menu').hidden) return menu(false);
   if (JefSleep.wake()) return void fullscreen();
   if (!running) return;
   fullscreen();
   if (state !== 'listen' || follow) return called();   // also stops him in the middle of a sentence
   // a tap while he listens: never mind
-  turn++; asked = -1e9; chat = false; dropRec(); state = 'idle';
+  turn++; chime = false; asked = -1e9; chat = false; dropRec(); state = 'idle';
   if (answerYes) answerYes(false);
   if (pcBusy) { cmdStop = true; JefUnlock.cancel(); }
   if (card) cardStop('', null, true);
@@ -482,7 +508,7 @@ cv.addEventListener('click', () => {
 });
 
 JefNfc.init({
-  tell: (text, moods) => (state === 'think' || card || !running ? say(text) : notice(text, moods, true)),
+  tell: (text, moods) => (state === 'think' || card || !running ? fail(text) : notice(text, moods, true)),
   face: (name) => { if (state === 'idle' || state === 'listen') { face_.set(name); JefBody.play([name]); } },
 });
 JefSleep.boot();

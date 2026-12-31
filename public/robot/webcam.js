@@ -18,7 +18,7 @@ window.JefCam = (() => {
     button.textContent = !on ? 'Webcam naar pc: uit' : 'Webcam naar pc: aan (' + (note || (!track ? 'camera start…' : watched() ? 'pc krijgt beeld' : 'wacht op pc')) + ')';
   }
   // Same camera, sharper picture while it is a webcam.
-  const size = () => { if (track) track.applyConstraints({ facingMode: 'user', width: { ideal: on ? 1280 : 640 }, height: { ideal: on ? 720 : 480 }, frameRate: { ideal: 30 } }).catch(() => {}); };
+  const size = () => { if (track) track.applyConstraints({ facingMode: 'user', width: { ideal: on ? 1280 : 640 }, height: { ideal: on ? 720 : 480 }, frameRate: { ideal: on ? 30 : 15 } }).catch(() => {}); };
   function drop(id) { const p = peers.get(id); if (p) { peers.delete(id); p.close(); } }
   async function answer(o, link) {
     if (link) { if (!(await link.real(o.mac, 'pc', 'webcam', o.id, o.sdp))) return; for (const id of [...peers.keys()]) drop(id); }   // one paired PC: a new offer replaces the old picture

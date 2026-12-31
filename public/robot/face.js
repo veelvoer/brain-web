@@ -31,9 +31,9 @@ window.JefFace = (() => {
     g.bezierCurveTo(x - s * 1.5, y - s * 0.2, x - s * 0.7, y - s * 1.2, x, y - s * 0.35);
     g.bezierCurveTo(x + s * 0.7, y - s * 1.2, x + s * 1.5, y - s * 0.2, x, y + s * 0.8); g.fill();
   }
-  const INK = '#e8f1f5';
+  const WHITE = '#e8f1f5';
   function draw(g, W, H, p, o) {   // o: {blink 0..1, talk 0..1, t seconds, bg}
-    const u = Math.min(W / 100, H / 76), cx = W / 2, cy = H / 2, bg = o.bg || '#000';
+    const INK = o.ink || WHITE, u = Math.min(W / 100, H / 76), cx = W / 2, cy = H / 2, bg = o.bg || '#000';
     g.lineCap = 'round'; g.lineJoin = 'round';
     for (const s of [-1, 1]) {
       const closed = Math.max(o.blink, s === 1 ? clamp(p.wink, 0, 1) : 0);
@@ -87,7 +87,7 @@ window.JefFace = (() => {
   // opts.eco: for a slow phone that also has to listen. Draws 30 times a second while something moves, not at all while nothing does, and at most 1.5 pixels per point.
   function create(canvas, opts = {}) {
     const g = canvas.getContext('2d'), f = { cur: mood('blij'), goal: mood('blij'), look: null, talk: 0, name: 'blij' };
-    let t = 0, last = 0, blink = 0, nextBlink = 2, still = false, timer = 0, fast = 0;
+    let t = 0, last = 0, blink = 0, nextBlink = 2, still = false, ink = '', timer = 0, fast = 0;
     const next = () => { if (opts.eco) timer = setTimeout(() => { timer = 0; requestAnimationFrame(frame); }, still ? 90 : t < fast ? 0 : 24); else requestAnimationFrame(frame); };
     // Wide awake at once: big eyes and brows up in the very next picture, then on to the new mood.
     f.perk = (a) => { f.set(a); Object.assign(f.cur, { eh: 1.45, ew: 1.12, lid: 0, tilt: 0, wink: 0, bh: 1.1, bv: 1, sq: 0, zzz: 0, ly: -0.15 }); blink = 0; still = false; fast = performance.now() / 1000 + 0.6; nextBlink = fast + 1; if (timer) { clearTimeout(timer); timer = 0; requestAnimationFrame(frame); } };
@@ -103,10 +103,11 @@ window.JefFace = (() => {
         const k = Math.min(1, dt * 8), was = still; let far = 0;
         for (const n in f.cur) { let to = f.goal[n]; if (f.look && (n === 'lx' || n === 'ly')) to = f.look[n] + f.goal[n] * 0.4; far = Math.max(far, Math.abs(to - f.cur[n])); f.cur[n] += (to - f.cur[n]) * k; }
         if (opts.tick) opts.tick(f, t);
-        const c = f.cur; still = !!opts.eco && far < 0.02 && !blink && f.talk < 0.02 && !(c.heart > 0.5 || c.tear > 0.2 || c.sweat > 0.3 || c.wv > 0.3 || c.ques > 0.5 || c.zzz > 0.5);
+        const same = f.ink === ink; ink = f.ink;
+        const c = f.cur; still = !!opts.eco && same && far < 0.02 && !blink && f.talk < 0.02 && !(c.heart > 0.5 || c.tear > 0.2 || c.sweat > 0.3 || c.wv > 0.3 || c.ques > 0.5 || c.zzz > 0.5);
         if (still && was) return next();   // the same picture as before
         g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, W, H); g.fillStyle = opts.bg || '#000'; g.fillRect(0, 0, W, H);
-        draw(g, W, H, f.cur, { blink: Math.sin(blink * Math.PI), talk: f.talk, t, bg: opts.bg });
+        draw(g, W, H, f.cur, { blink: Math.sin(blink * Math.PI), talk: f.talk, t, bg: opts.bg, ink });
       }
       next();
     }

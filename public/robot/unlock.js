@@ -140,7 +140,7 @@ window.JefUnlock = (() => {
   // ---------- by itself: only when the PC can be reached, someone is there and the PC says it is locked ----------
   // A face counts only with the code it was taught under: a new pairing must not let in a face someone taught in between.
   const mine = () => !!saved && saved.code === JefNet.code;
-  let next = 0, sulk = false, gone = 0;
+  let next = 0, sulk = false, gone = 0, misses = 0;
   async function watch() {
     const now = performance.now();
     if (opt.seen()) gone = 0; else gone = gone || now;
@@ -153,6 +153,7 @@ window.JefUnlock = (() => {
       if (a === 'geen' || a === 'wacht') pause = 60000;
       else if (a === 'slot' && !busy && opt.free()) await guarded(async () => {
         const r = await recognise((t) => opt.tell(t, ['nieuwsgierig']));
+        if (r === 'onbekend' || r === 'weg') pause = Math.min(60000, 6000 * 2 ** ++misses); else misses = 0;   // looking is heavy: not over and over at someone he does not know
         if (r === 'stil' && !stopped) { sulk = true; opt.tell(MISS.stil, ['verward']); }
         if (r !== 'ok') return;
         const v = await act('open'); pause = 10000;

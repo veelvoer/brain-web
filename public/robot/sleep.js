@@ -1,7 +1,7 @@
 'use strict';
 // "Ga maar slapen": Jef is really asleep. No speech recognition by Google, no replies, until "hey Jefke" or a tap. Kept across a reload.
 // Awake, he also reacts only after "hey Jefke" or a tap (robot.js); this file owns the ear for both.
-// "Hey Jefke" is recognised on the phone itself (wekwoord/wake-worker.js). If that does not work here, the microphone stays off and only a tap wakes him.
+// "Hey Jefke" is recognised on the phone itself by a very light detector (wekwoord/jefke-worker.js); ?wake=vosk takes the old heavy one (wake-worker.js) instead, never both. If that does not work here, the microphone stays off and only a tap wakes him.
 window.JefSleep = (() => {
   const STORE = 'jef-slaapt', TAP = 'Ik slaap, mijn microfoon is uit. Tik om me wakker te maken.', EAR = 'Ik slaap. Zeg \u201chey Jefke\u201d of tik om me wakker te maken. Ik luister alleen op deze gsm zelf.';
   const NAME = '(?:jef|jeff|jefke|jeffke|jefken|sjef|sjefke|chef|chefke|jetske|efkes)';
@@ -17,6 +17,7 @@ window.JefSleep = (() => {
   // ---------- the ear: microphone -> worker on this phone, nothing else ----------
   // Open while he waits for "hey Jefke", and while he thinks or talks (then with echo cancellation, so that you can interrupt him).
   // Never open together with the speech recognition of the browser.
+  const VOSK = new URLSearchParams(location.search).get('wake') === 'vosk';
   let worker = null, ready = false, ctx = null, tap = null, ear = null, dead = false, again = 0, tapFirst = false;   // dead: it does not work on this phone (until the next reload)
   const live = () => !!(ear && ear.live);
   const text = () => (live() ? EAR : TAP), hint = () => (live() ? 'Zeg \u201chey Jefke\u201d.' : 'Tik om met me te praten.');
@@ -25,15 +26,15 @@ window.JefSleep = (() => {
     if (e.node) { if (e.node.port) e.node.port.postMessage({ stop: true }); else e.node.onaudioprocess = null; e.node.disconnect(); e.src.disconnect(); }
     if (e.stream) e.stream.getTracks().forEach((t) => t.stop());
   }
-  function giveUp(why) { console.warn('wekwoord:', why); info.why = why; dead = true; micClose(); if (worker) worker.terminate(); worker = null; if (on) say(text()); }
+  function giveUp(why) { console.warn('wekwoord:', why); info.why = why; dead = true; micClose(); if (worker) worker.terminate(); worker = null; if (on) say(text()); warn('Ik hoor \u201chey Jefke\u201d niet op deze gsm. Tik op mijn gezicht.'); }
   function start() {
     if (worker || dead) return;
-    if (!window.Worker || !window.WebAssembly || !navigator.mediaDevices) { dead = true; return; }
-    worker = new Worker('wekwoord/wake-worker.js?v=3');
+    if (!window.Worker || (VOSK && !window.WebAssembly) || !navigator.mediaDevices) { dead = true; return; }
+    worker = new Worker(VOSK ? 'wekwoord/wake-worker.js?v=3' : 'wekwoord/jefke-worker.js?v=1');
     worker.onerror = (x) => giveUp(x.message);
     worker.onmessage = ({ data }) => {
       if (data.ready) ready = true;
-      else if (data.wake) { info.last = data.score; info.at = Date.now(); info.count++; if (live()) { if (on) wake(); else called(); } }
+      else if (data.wake) { info.last = data.score; info.at = Date.now(); info.count++; if (live()) { if (on) wake(); else called('stem'); } }
       else if (data.stat) { Object.assign(info, data.stat); info.best = Math.max(data.stat.top, info.best * 0.9); draw(); }
       else if (data.slow) giveUp('te traag');
       else if (data.error) giveUp(data.error);
@@ -55,6 +56,7 @@ window.JefSleep = (() => {
       open(e).catch((x) => { if (ear !== e) return; console.warn('wekwoord:', x.message); micClose(); again = performance.now() + 3000; if (on) say(text()); });
     }
   }
+  if (!VOSK) start();   // 90 KB: ready before you need it
   setInterval(tune, 100);
   document.addEventListener('click', () => { tapFirst = false; again = 0; }, true);
   // Never asks for permission by itself.
@@ -68,30 +70,30 @@ window.JefSleep = (() => {
     if (ear !== e) return;
     if (ctx.state !== 'running') { tapFirst = true; throw new Error('geen geluid zonder tik'); }   // after a reload Chrome may want a tap first
     s.getAudioTracks()[0].addEventListener('ended', () => { if (ear === e) { micClose(); again = performance.now() + 3000; } });
-    if (ctx.audioWorklet && !tap) await (tap = ctx.audioWorklet.addModule('wekwoord/ear-tap.js?v=1').then(() => true, () => false));
+    if (ctx.audioWorklet && !tap) await (tap = ctx.audioWorklet.addModule('wekwoord/ear-tap.js?v=2').then(() => true, () => false));
     const own = await tap; if (ear !== e) return;
-    worker.postMessage({ fresh: true });
+    worker.postMessage({ fresh: true, strict: e.mode === 'praat' });
     e.src = ctx.createMediaStreamSource(s);
     if (own) {   // from the sound thread straight to the worker, past the busy page
-      e.node = new AudioWorkletNode(ctx, 'ear-tap'); const c = new MessageChannel();
+      e.node = new AudioWorkletNode(ctx, 'ear-tap', { processorOptions: { size: VOSK ? 2048 : 640 } }); const c = new MessageChannel();
       worker.postMessage({ port: c.port1 }, [c.port1]); e.node.port.postMessage({ port: c.port2 }, [c.port2]);
     } else {
-      e.node = ctx.createScriptProcessor(2048, 1, 1);
+      e.node = ctx.createScriptProcessor(VOSK ? 2048 : 1024, 1, 1);
       e.node.onaudioprocess = (x) => { const a = new Float32Array(x.inputBuffer.getChannelData(0)); if (worker) worker.postMessage({ audio: a, at: Date.now() }, [a.buffer]); };
     }
     e.src.connect(e.node); e.node.connect(ctx.destination);   // its output stays silent
     e.live = true; if (on) say(text());
   }
 
-  // ---------- measuring screen: hold the face for a second ----------
-  const info = { rtf: 0, top: 0, best: 0, level: 0, lag: 0, last: 0, at: 0, count: 0, why: '' };
+  // ---------- measuring screen, from the menu; hold the face for the menu ----------
+  const info = { rtf: 0, top: 0, best: 0, level: 0, lag: 0, last: 0, at: 0, count: 0, why: '', open: 0 };
   let panel = null, lines = null, hold = 0, held = false;
   function draw() {
     if (!panel) return;
     const pc = (v) => Math.round(v * 100) + '%';
-    lines.textContent = ['Oor: ' + (dead ? 'werkt niet (' + info.why + ')' : live() ? 'luistert' + (ear.mode === 'praat' ? ' terwijl ik praat' : '') : ready ? 'staat nu uit' : 'laadt'),
+    lines.textContent = ['Wekwoord: ' + (VOSK ? 'Vosk (zwaar)' : 'licht'), 'Oor: ' + (dead ? 'werkt niet (' + info.why + ')' : live() ? 'luistert' + (ear.mode === 'praat' ? ' terwijl ik praat' : '') : ready ? 'staat nu uit' : 'laadt'),
       'Rekentijd: ' + pc(info.rtf) + ' (boven 100% kan deze gsm niet volgen)', 'Achterstand: ' + (info.lag / 1000).toFixed(1) + ' s', 'Geluid: ' + pc(info.level), 'Lijkt op \u201chey Jefke\u201d: ' + pc(info.best),
-      'Laatst gehoord: ' + (info.count ? new Date(info.at).toLocaleTimeString('nl-BE') + ' (' + pc(info.last) + '), ' + info.count + ' keer' : 'nog niet')].join('\n');
+      'Laatst gehoord: ' + (info.count ? new Date(info.at).toLocaleTimeString('nl-BE') + ' (' + pc(info.last) + '), ' + info.count + ' keer' : 'nog niet'), 'Daarna kon je spreken na: ' + (info.open ? (info.open / 1000).toFixed(1) + ' s' : 'nog niet gemeten')].join('\n');
   }
   function measure() {
     if (panel) { panel.remove(); panel = null; return; }
@@ -103,7 +105,7 @@ window.JefSleep = (() => {
   }
   const face_ = document.getElementById('c'), let_go = () => clearTimeout(hold);
   let hx = 0, hy = 0;
-  face_.addEventListener('pointerdown', (x) => { held = false; hx = x.clientX; hy = x.clientY; clearTimeout(hold); hold = setTimeout(() => { held = true; measure(); }, 1000); });
+  face_.addEventListener('pointerdown', (x) => { held = false; hx = x.clientX; hy = x.clientY; clearTimeout(hold); hold = setTimeout(() => { held = true; menu(true); }, 600); });
   face_.addEventListener('pointermove', (x) => { if (Math.hypot(x.clientX - hx, x.clientY - hy) > 20) let_go(); });
   for (const n of ['pointerup', 'pointercancel', 'pointerleave']) face_.addEventListener(n, let_go);
   face_.addEventListener('contextmenu', (x) => x.preventDefault());
@@ -129,8 +131,8 @@ window.JefSleep = (() => {
     return true;
   }
   function face(f) { f.look = null; f.talk = 0; if (f.name !== 'slaap') { f.set('slaperig'); f.name = 'slaap'; f.goal = { ...f.goal, eh: 0.05, lid: 0, tilt: 0 }; } }
-  function note(t) { say(t); setTimeout(() => { if (on) say(text()); }, 5000); }
+  function note(t) { say(t); warn(t); setTimeout(() => { if (on) say(text()); }, 5000); }
   function stay() { clearTimeout(going); going = 0; keep(); }   // called back before he slept
-  function boot() { if (on) { $('start').hidden = true; say(text()); } }
-  return { hear, wants, wake, face, note, boot, stay, hint, micClose, get on() { return on; }, get listening() { return live(); }, get ear() { return ear && ear.live ? ear.mode : ''; } };
+  function boot() { if (on) { $('start').hidden = true; say(text()); } }   // his sleeping face says enough
+  return { measure, opened(ms) { info.open = ms; draw(); }, hear, wants, wake, face, note, boot, stay, hint, micClose, get on() { return on; }, get listening() { return live(); }, get ear() { return ear && ear.live ? ear.mode : ''; } };
 })();
