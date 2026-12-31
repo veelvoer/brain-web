@@ -17,23 +17,24 @@ window.JefSleep = (() => {
   // ---------- the ear: microphone -> worker on this phone, nothing else ----------
   // Open while he waits for "hey Jefke", and while he thinks or talks (then with echo cancellation, so that you can interrupt him).
   // Never open together with the speech recognition of the browser.
-  let worker = null, ready = false, ctx = null, ear = null, dead = false, again = 0, tapFirst = false;   // dead: it does not work on this phone (until the next reload)
+  let worker = null, ready = false, ctx = null, tap = null, ear = null, dead = false, again = 0, tapFirst = false;   // dead: it does not work on this phone (until the next reload)
   const live = () => !!(ear && ear.live);
   const text = () => (live() ? EAR : TAP), hint = () => (live() ? 'Zeg \u201chey Jefke\u201d.' : 'Tik om met me te praten.');
   function micClose() {
     const e = ear; ear = null; if (!e) return;
-    if (e.node) { e.node.onaudioprocess = null; e.node.disconnect(); e.src.disconnect(); }
+    if (e.node) { if (e.node.port) e.node.port.postMessage({ stop: true }); else e.node.onaudioprocess = null; e.node.disconnect(); e.src.disconnect(); }
     if (e.stream) e.stream.getTracks().forEach((t) => t.stop());
   }
-  function giveUp(why) { console.warn('wekwoord:', why); dead = true; micClose(); if (worker) worker.terminate(); worker = null; if (on) say(text()); }
+  function giveUp(why) { console.warn('wekwoord:', why); info.why = why; dead = true; micClose(); if (worker) worker.terminate(); worker = null; if (on) say(text()); }
   function start() {
     if (worker || dead) return;
     if (!window.Worker || !window.WebAssembly || !navigator.mediaDevices) { dead = true; return; }
-    worker = new Worker('wekwoord/wake-worker.js?v=2');
+    worker = new Worker('wekwoord/wake-worker.js?v=3');
     worker.onerror = (x) => giveUp(x.message);
     worker.onmessage = ({ data }) => {
       if (data.ready) ready = true;
-      else if (data.wake) { if (live()) { if (on) wake(); else called(); } }
+      else if (data.wake) { info.last = data.score; info.at = Date.now(); info.count++; if (live()) { if (on) wake(); else called(); } }
+      else if (data.stat) { Object.assign(info, data.stat); info.best = Math.max(data.stat.top, info.best * 0.9); draw(); }
       else if (data.slow) giveUp('te traag');
       else if (data.error) giveUp(data.error);
     };
@@ -67,12 +68,46 @@ window.JefSleep = (() => {
     if (ear !== e) return;
     if (ctx.state !== 'running') { tapFirst = true; throw new Error('geen geluid zonder tik'); }   // after a reload Chrome may want a tap first
     s.getAudioTracks()[0].addEventListener('ended', () => { if (ear === e) { micClose(); again = performance.now() + 3000; } });
+    if (ctx.audioWorklet && !tap) await (tap = ctx.audioWorklet.addModule('wekwoord/ear-tap.js?v=1').then(() => true, () => false));
+    const own = await tap; if (ear !== e) return;
     worker.postMessage({ fresh: true });
-    e.src = ctx.createMediaStreamSource(s); e.node = ctx.createScriptProcessor(2048, 1, 1);
-    e.node.onaudioprocess = (x) => { const a = new Float32Array(x.inputBuffer.getChannelData(0)); if (worker) worker.postMessage({ audio: a, at: Date.now() }, [a.buffer]); };
+    e.src = ctx.createMediaStreamSource(s);
+    if (own) {   // from the sound thread straight to the worker, past the busy page
+      e.node = new AudioWorkletNode(ctx, 'ear-tap'); const c = new MessageChannel();
+      worker.postMessage({ port: c.port1 }, [c.port1]); e.node.port.postMessage({ port: c.port2 }, [c.port2]);
+    } else {
+      e.node = ctx.createScriptProcessor(2048, 1, 1);
+      e.node.onaudioprocess = (x) => { const a = new Float32Array(x.inputBuffer.getChannelData(0)); if (worker) worker.postMessage({ audio: a, at: Date.now() }, [a.buffer]); };
+    }
     e.src.connect(e.node); e.node.connect(ctx.destination);   // its output stays silent
     e.live = true; if (on) say(text());
   }
+
+  // ---------- measuring screen: hold the face for a second ----------
+  const info = { rtf: 0, top: 0, best: 0, level: 0, lag: 0, last: 0, at: 0, count: 0, why: '' };
+  let panel = null, lines = null, hold = 0, held = false;
+  function draw() {
+    if (!panel) return;
+    const pc = (v) => Math.round(v * 100) + '%';
+    lines.textContent = ['Oor: ' + (dead ? 'werkt niet (' + info.why + ')' : live() ? 'luistert' + (ear.mode === 'praat' ? ' terwijl ik praat' : '') : ready ? 'staat nu uit' : 'laadt'),
+      'Rekentijd: ' + pc(info.rtf) + ' (boven 100% kan deze gsm niet volgen)', 'Achterstand: ' + (info.lag / 1000).toFixed(1) + ' s', 'Geluid: ' + pc(info.level), 'Lijkt op \u201chey Jefke\u201d: ' + pc(info.best),
+      'Laatst gehoord: ' + (info.count ? new Date(info.at).toLocaleTimeString('nl-BE') + ' (' + pc(info.last) + '), ' + info.count + ' keer' : 'nog niet')].join('\n');
+  }
+  function measure() {
+    if (panel) { panel.remove(); panel = null; return; }
+    panel = document.createElement('div'); lines = document.createElement('p');
+    Object.assign(panel.style, { position: 'fixed', left: '12px', top: '12px', zIndex: 50, padding: '12px', borderRadius: '12px', background: '#111d', color: '#fff', font: '15px/1.5 system-ui, sans-serif', maxWidth: 'calc(100vw - 24px)', boxSizing: 'border-box' });
+    Object.assign(lines.style, { whiteSpace: 'pre-line', margin: '0 0 8px' }); panel.append(lines);
+    const x = document.createElement('button'); x.textContent = 'Sluit'; Object.assign(x.style, { position: 'static', margin: 0, padding: '10px', font: 'inherit', borderRadius: '8px', border: '1px solid #888', background: '#333', color: '#fff' }); x.onclick = measure; panel.append(x);
+    document.body.append(panel); draw();
+  }
+  const face_ = document.getElementById('c'), let_go = () => clearTimeout(hold);
+  let hx = 0, hy = 0;
+  face_.addEventListener('pointerdown', (x) => { held = false; hx = x.clientX; hy = x.clientY; clearTimeout(hold); hold = setTimeout(() => { held = true; measure(); }, 1000); });
+  face_.addEventListener('pointermove', (x) => { if (Math.hypot(x.clientX - hx, x.clientY - hy) > 20) let_go(); });
+  for (const n of ['pointerup', 'pointercancel', 'pointerleave']) face_.addEventListener(n, let_go);
+  face_.addEventListener('contextmenu', (x) => x.preventDefault());
+  document.addEventListener('click', (x) => { if (held && x.target === face_) { x.stopImmediatePropagation(); x.preventDefault(); } held = false; }, true);   // holding is not a tap
 
   const keep = () => { try { if (on || going) localStorage.setItem(STORE, 'ja'); else localStorage.removeItem(STORE); } catch (_) {} };
   function down() {
