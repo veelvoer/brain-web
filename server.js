@@ -335,10 +335,15 @@ const sendJson = (res, status, obj, headers = {}) =>
 
 // Optional talking robot page (public/robot/). Its "brain" is a separate local service on a unix socket.
 const ROBOT_SOCKET = process.env.ROBOT_SOCKET || '';
-function askRobot(body) {
+// With res, an answer that comes sentence by sentence goes straight through; then nothing is returned.
+function askRobot(body, res) {
   return new Promise((resolve, reject) => {
     const data = JSON.stringify(body);
     const r = http.request({ socketPath: ROBOT_SOCKET, method: 'POST', path: '/', headers: { 'Content-Length': Buffer.byteLength(data) }, timeout: 75000 }, (up) => {
+      if (res && /^text\/event-stream/.test(up.headers['content-type'] || '')) {
+        res.writeHead(up.statusCode, { ...SEC_HEADERS, 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
+        res.on('close', () => up.destroy()); up.on('error', () => res.end()); up.pipe(res); return resolve(null);
+      }
       let out = ''; up.on('data', (d) => { out += d; });
       up.on('end', () => { try { resolve([up.statusCode, JSON.parse(out)]); } catch (e) { reject(e); } });
     });
@@ -372,6 +377,9 @@ function camSignal(b) {
 
 // Phone and PC lock (robot page): only passes signed messages on, see pclink.js.
 const pcLink = ROBOT_SOCKET ? require('./pclink').createPcLink({ bad, readBody, sendJson, clientIp, stateDir: STATE_DIR }) : null;
+
+// Read-only page with the owner's AI agents and their step plans (optional), see agents.js.
+const agents = process.env.AGENTS_HOME ? require('./agents').createAgents({ home: process.env.AGENTS_HOME, bad, sendJson }) : null;
 
 function readBody(req, max = MAX_BODY) {
   return new Promise((resolve, reject) => {
@@ -489,11 +497,12 @@ async function api(req, res, url) {
   if (route === 'jef/cam' && method === 'POST' && pcLink) return pcLink.cam(req, res);
   if (!isAuthed(req)) throw bad('Not signed in', 401);
   if (route === 'jef' && method === 'POST') { if (!pcLink) throw bad('The robot is not set up on this server.', 503); return pcLink.phone(req, res); }
-  if (route === 'me') return sendJson(res, 200, { ok: true });
+  if (route === 'me') return sendJson(res, 200, { ok: true, agents: !!agents });
+  if (route === 'agents') { if (!agents) throw bad('The agents page is not set up on this server.', 503); return agents.handle(req, res, url); }
   if (route === 'robot' && method === 'POST') {
     if (!ROBOT_SOCKET) throw bad('The robot is not set up on this server.', 503);
-    const [status, out] = await askRobot(await readBody(req, 420000)).catch(() => { throw bad('The robot brain is not running.', 502); });
-    return sendJson(res, status, out);
+    const got = await askRobot(await readBody(req, 420000), res).catch(() => { throw bad('The robot brain is not running.', 502); });
+    return got && sendJson(res, got[0], got[1]);
   }
 
   if (route === 'webcam' && method === 'POST') {

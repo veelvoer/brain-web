@@ -229,6 +229,7 @@
             <a class="nav-item" href="#/inbox" data-nav="inbox">${I('inbox')}<span>Inbox</span><span class="badge" data-badge hidden></span></a>
             <a class="nav-item" href="#/graph" data-nav="graph">${I('network')}<span>Graph</span></a>
             <a class="nav-item" href="#/connect" data-nav="connect">${I('plug')}<span>AI access</span></a>
+            ${S.hasAgents ? `<a class="nav-item" href="#/agents" data-nav="agents">${I('bot')}<span>Agents</span></a>` : ''}
           </div>
         </aside>
         <main class="main" id="main"></main>
@@ -488,6 +489,7 @@
       case 'inbox': return { name: 'inbox' };
       case 'review': return { name: 'review', id: rest };
       case 'connect': return { name: 'connect' };
+      case 'agents': return { name: 'agents' };
       case 'new': return { name: 'new', q: rest };
       case 'search': return { name: 'search', q: rest };
       default: return { name: 'home' };
@@ -506,6 +508,7 @@
     await flush();
     if (token !== routeToken) return;
     if (S.graph && r.name !== 'graph') { saveGraphView(); S.graph.destroy(); S.graph = null; }
+    if (S.agentsView) { S.agentsView.destroy(); S.agentsView = null; }
     S.route = r;
     S.prevHash = location.hash || '#/';
     closeOverlays();
@@ -517,6 +520,7 @@
     else if (r.name === 'inbox') viewInbox();
     else if (r.name === 'review') viewReview(r.id);
     else if (r.name === 'connect') viewConnect();
+    else if (r.name === 'agents') viewAgents();
     else await openNote(r.path, r);
     renderTree();
     revealActiveRow();
@@ -527,6 +531,13 @@
 
   /* ---------- topbar helper ---------- */
   const topbar = (inner) => `<header class="topbar"><button class="icon-btn only-narrow" data-act="drawer" aria-label="Open files">${I('menu')}</button>${inner}</header>`;
+
+  /* ---------- agents (agents.js) ---------- */
+  function viewAgents() {
+    $('#main').innerHTML = topbar('<div class="crumbs"><strong>Agents</strong></div>') + '<div class="scroll"><div class="page wide" id="agents"><p class="muted">Loading…</p></div></div>';
+    document.title = 'Agents · Brain';
+    S.agentsView = AgentsView.mount($('#agents'), { api });
+  }
 
   /* ---------- home ---------- */
   const isTemplate = (p) => p.startsWith('00_System/_templates');
@@ -565,6 +576,7 @@
       <div class="scroll"><div class="page wide">
         <header class="hero"><div class="hero-row"><div><h1>Your brain</h1><p class="muted">${notes.length} notes in ${areas.length} areas</p></div><a class="jef" href="/robot/" aria-label="Talk to Jef" title="Talk to Jef"><canvas data-jef></canvas></a></div><div class="home-google" data-google></div></header>
         <button class="home-search" data-act="palette">${I('search')}<span>Search all notes…</span><kbd>Ctrl K</kbd></button>
+        ${S.hasAgents ? `<a class="home-agents" href="#/agents">${I('bot')}<span>Agents and their steps</span>${I('chevron-right')}</a>` : ''}
         ${visited.length ? `<section><h2>Continue</h2><div class="hscroll">${visited.map((n) => `<a class="chip-card" data-area="${areaKey(n.p)}" href="${noteHash(n.p)}"><span class="chip-card-t">${esc(titleOf(n.p))}</span><span class="chip-card-s">${esc(prettyPath(dirname(n.p)) || 'Top level')}</span></a>`).join('')}</div></section>` : ''}
         <section><h2>Areas</h2><div class="cards">${areas.map((d) => folderCard(d, { cover: false })).join('')}</div></section>
         ${trips.length ? `<section><h2>Memories</h2><div class="hscroll trips">${trips.map((t) => `<a class="trip" href="${dirHash(t.d.p)}"><span class="cover"><img src="${rawUrl(t.img.p)}" alt="" loading="lazy" decoding="async"></span><span class="trip-t">${esc(basename(t.d.p))}</span></a>`).join('')}</div></section>` : ''}
@@ -1774,7 +1786,7 @@
 
   async function boot() {
     applyTheme();
-    try { await api('/api/me'); } catch (e) { if (e.status === 401) return; $('#app').innerHTML = `<div class="login"><div class="login-card"><h1>Can’t reach the server</h1><p class="muted">${esc(e.message)}</p><button class="btn primary wide" id="retry">Try again</button></div></div>`; $('#retry').onclick = () => location.reload(); window.addEventListener('online', () => location.reload(), { once: true }); return; }
+    try { S.hasAgents = !!(await api('/api/me')).agents; } catch (e) { if (e.status === 401) return; $('#app').innerHTML = `<div class="login"><div class="login-card"><h1>Can’t reach the server</h1><p class="muted">${esc(e.message)}</p><button class="btn primary wide" id="retry">Try again</button></div></div>`; $('#retry').onclick = () => location.reload(); window.addEventListener('online', () => location.reload(), { once: true }); return; }
     buildShell();
     applyTheme();
     refreshGoogle();
