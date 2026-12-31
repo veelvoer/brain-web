@@ -122,7 +122,7 @@ window.JefNfc = (() => {
     const code = !!JefNet.code;
     $('ncodebox').hidden = code; $('nbox').hidden = !code; $('nweg').hidden = !code;
     $('nlees').textContent = nfcText(); $('naan').hidden = !has || nfc === 'aan'; $('nmaak').hidden = !has;
-    $('nmaak').textContent = adding ? 'Stop' : 'Kaart toevoegen';
+    $('nmaak').textContent = adding ? 'Stop' : 'Kaart toevoegen'; $('nmaak').dataset.i = adding ? 'square' : 'plus';
     $('noud').hidden = !(code && JefNet.old);
     const wish = $('nkies').value || 'toggle', chosen = JefActs.find(wish) ? wish : (JefNet.actions[0] || { id: '' }).id; $('nkies').replaceChildren(...picker(chosen, '', '').options); $('nkies').value = chosen; $('nnieuw').hidden = !has || !!adding;
     $('nslot').disabled = JefNet.state !== 'open';
@@ -130,7 +130,7 @@ window.JefNfc = (() => {
       const li = document.createElement('li'), name = document.createElement('input'), del = document.createElement('button');
       name.value = c.name; name.maxLength = 24; name.setAttribute('aria-label', 'Naam van de kaart');
       name.onchange = () => { c.name = name.value.trim().slice(0, 24) || c.name; name.value = c.name; keep(); };
-      del.textContent = 'Wis'; del.setAttribute('aria-label', c.name + ' verwijderen');
+      del.textContent = 'Wis'; del.dataset.i = 'trash-2'; del.setAttribute('aria-label', c.name + ' verwijderen');
       del.onclick = () => { if (del.dataset.sure) { saved.cards = saved.cards.filter((x) => x !== c); keep(); show(); } else { del.dataset.sure = 1; del.textContent = 'Zeker?'; setTimeout(() => { delete del.dataset.sure; del.textContent = 'Wis'; }, 3000); } };
       const top = document.createElement('div'); top.append(name, del); li.append(top, pickers(c)); return li;
     }));

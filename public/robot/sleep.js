@@ -1,5 +1,6 @@
 'use strict';
 // "Ga maar slapen": Jef is really asleep. No speech recognition by Google, no replies, until "hey Jefke" or a tap. Kept across a reload.
+// Awake, he also reacts only after "hey Jefke" or a tap (robot.js); this file owns the ear for both.
 // "Hey Jefke" is recognised on the phone itself (wekwoord/wake-worker.js). If that does not work here, the microphone stays off and only a tap wakes him.
 window.JefSleep = (() => {
   const STORE = 'jef-slaapt', TAP = 'Ik slaap, mijn microfoon is uit. Tik om me wakker te maken.', EAR = 'Ik slaap. Zeg \u201chey Jefke\u201d of tik om me wakker te maken. Ik luister alleen op deze gsm zelf.';
@@ -14,52 +15,69 @@ window.JefSleep = (() => {
   let going = 0;
 
   // ---------- the ear: microphone -> worker on this phone, nothing else ----------
-  let ear = null, deaf = false;   // deaf: it does not work on this phone (until the next reload)
-  const text = () => (ear && ear.live ? EAR : TAP);
-  function earOff() {
+  // Open while he waits for "hey Jefke", and while he thinks or talks (then with echo cancellation, so that you can interrupt him).
+  // Never open together with the speech recognition of the browser.
+  let worker = null, ready = false, ctx = null, ear = null, dead = false, again = 0, tapFirst = false;   // dead: it does not work on this phone (until the next reload)
+  const live = () => !!(ear && ear.live);
+  const text = () => (live() ? EAR : TAP), hint = () => (live() ? 'Zeg \u201chey Jefke\u201d.' : 'Tik om met me te praten.');
+  function micClose() {
     const e = ear; ear = null; if (!e) return;
-    if (e.worker) e.worker.terminate();
-    if (e.node) e.node.onaudioprocess = null;
+    if (e.node) { e.node.onaudioprocess = null; e.node.disconnect(); e.src.disconnect(); }
     if (e.stream) e.stream.getTracks().forEach((t) => t.stop());
-    if (e.ctx) e.ctx.close().catch(() => {});
   }
-  function giveUp(why) { console.warn('wekwoord:', why); deaf = true; earOff(); if (on) say(text()); }
-  function earOn() {
-    if (!on || ear || deaf || document.visibilityState !== 'visible' || !window.Worker || !window.WebAssembly || !navigator.mediaDevices) return;
-    const e = ear = { live: false };
-    e.worker = new Worker('wekwoord/wake-worker.js?v=1');
-    e.worker.onerror = (x) => { if (ear === e) giveUp(x.message); };
-    e.worker.onmessage = ({ data }) => {
-      if (ear !== e) return;
-      if (data.ready) open(e).catch((x) => { if (ear === e) giveUp(x.message); });
-      else if (data.wake) wake();
+  function giveUp(why) { console.warn('wekwoord:', why); dead = true; micClose(); if (worker) worker.terminate(); worker = null; if (on) say(text()); }
+  function start() {
+    if (worker || dead) return;
+    if (!window.Worker || !window.WebAssembly || !navigator.mediaDevices) { dead = true; return; }
+    worker = new Worker('wekwoord/wake-worker.js?v=2');
+    worker.onerror = (x) => giveUp(x.message);
+    worker.onmessage = ({ data }) => {
+      if (data.ready) ready = true;
+      else if (data.wake) { if (live()) { if (on) wake(); else called(); } }
       else if (data.slow) giveUp('te traag');
       else if (data.error) giveUp(data.error);
     };
   }
-  // The microphone opens only when the recogniser is ready, and never asks for permission by itself.
+  // '' | 'stil' (he is quiet) | 'praat' (his own voice may be in the room)
+  function mode() {
+    if (document.visibilityState !== 'visible') return '';
+    if (on) return 'stil';
+    if (!running || paused || rec) return '';
+    if (state === 'talk' || state === 'think') return /jef/i.test(state === 'talk' ? $('txt').textContent : '') ? '' : 'praat';   // not when he says his own name
+    return state === 'idle' && !wanted() ? 'stil' : '';
+  }
+  function tune() {
+    const m = mode(); if (m) start();
+    if (ear && ear.mode !== m) micClose();
+    if (m && !ear && ready && !tapFirst && performance.now() > again) {
+      const e = ear = { mode: m, live: false };
+      open(e).catch((x) => { if (ear !== e) return; console.warn('wekwoord:', x.message); micClose(); again = performance.now() + 3000; if (on) say(text()); });
+    }
+  }
+  setInterval(tune, 100);
+  document.addEventListener('click', () => { tapFirst = false; again = 0; }, true);
+  // Never asks for permission by itself.
   async function open(e) {
     const p = await navigator.permissions.query({ name: 'microphone' });
     if (p.state !== 'granted') throw new Error('geen toestemming');
-    const s = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: true, autoGainControl: true } });
+    const s = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: e.mode === 'praat', noiseSuppression: true, autoGainControl: true } });
     if (ear !== e) return s.getTracks().forEach((t) => t.stop());
-    e.stream = s; e.ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
-    await Promise.race([e.ctx.resume(), new Promise((f) => setTimeout(f, 1500))]);
+    e.stream = s; ctx = ctx || new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+    await Promise.race([ctx.resume(), new Promise((f) => setTimeout(f, 1500))]);
     if (ear !== e) return;
-    if (e.ctx.state !== 'running') throw new Error('geen geluid zonder tik');   // after a reload Chrome may want a tap first
-    s.getAudioTracks()[0].addEventListener('ended', () => { if (ear === e) giveUp('microfoon weg'); });
-    e.src = e.ctx.createMediaStreamSource(s); e.node = e.ctx.createScriptProcessor(4096, 1, 1);
-    e.node.onaudioprocess = (x) => { const a = new Float32Array(x.inputBuffer.getChannelData(0)); e.worker.postMessage({ audio: a, at: Date.now() }, [a.buffer]); };
-    e.src.connect(e.node); e.node.connect(e.ctx.destination);   // its output stays silent
-    e.live = true; say(text());
+    if (ctx.state !== 'running') { tapFirst = true; throw new Error('geen geluid zonder tik'); }   // after a reload Chrome may want a tap first
+    s.getAudioTracks()[0].addEventListener('ended', () => { if (ear === e) { micClose(); again = performance.now() + 3000; } });
+    worker.postMessage({ fresh: true });
+    e.src = ctx.createMediaStreamSource(s); e.node = ctx.createScriptProcessor(2048, 1, 1);
+    e.node.onaudioprocess = (x) => { const a = new Float32Array(x.inputBuffer.getChannelData(0)); if (worker) worker.postMessage({ audio: a, at: Date.now() }, [a.buffer]); };
+    e.src.connect(e.node); e.node.connect(ctx.destination);   // its output stays silent
+    e.live = true; if (on) say(text());
   }
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') { earOff(); if (on) say(text()); } else earOn(); });
 
   const keep = () => { try { if (on || going) localStorage.setItem(STORE, 'ja'); else localStorage.removeItem(STORE); } catch (_) {} };
-  function micOff() { if (rec) { rec.onend = rec.onresult = null; rec.abort(); rec = null; } }
   function down() {
-    clearTimeout(going); going = 0; on = true; keep(); micOff(); noticeId++; hush(); afterTalk = null;
-    state = 'idle'; say(text()); JefBody.play(['slaperig']); setTimeout(earOn, 500);   // the other engine lets go of the microphone first
+    clearTimeout(going); going = 0; on = true; keep(); dropRec(); noticeId++; hush(); afterTalk = null;
+    state = 'idle'; say(text()); JefBody.play(['slaperig']);
   }
   function hear(t) {
     if (!wants(t)) return false;
@@ -71,12 +89,13 @@ window.JefSleep = (() => {
   }
   function wake() {
     if (!on) return false;
-    on = false; keep(); earOff(); shown = ''; paused = false; say('');
-    if (!running) $('go').onclick(); else { state = 'idle'; notice('Ik ben weer wakker.', ['blij'], true); }
+    on = false; keep(); micClose(); shown = ''; paused = false; say('');
+    if (!running) $('go').onclick(); else called();
     return true;
   }
   function face(f) { f.look = null; f.talk = 0; if (f.name !== 'slaap') { f.set('slaperig'); f.name = 'slaap'; f.goal = { ...f.goal, eh: 0.05, lid: 0, tilt: 0 }; } }
   function note(t) { say(t); setTimeout(() => { if (on) say(text()); }, 5000); }
-  function boot() { if (on) { $('start').hidden = true; say(text()); earOn(); } }
-  return { hear, wants, wake, face, note, boot, get on() { return on; }, get listening() { return !!(ear && ear.live); } };
+  function stay() { clearTimeout(going); going = 0; keep(); }   // called back before he slept
+  function boot() { if (on) { $('start').hidden = true; say(text()); } }
+  return { hear, wants, wake, face, note, boot, stay, hint, micClose, get on() { return on; }, get listening() { return live(); }, get ear() { return ear && ear.live ? ear.mode : ''; } };
 })();

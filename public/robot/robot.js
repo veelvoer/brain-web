@@ -15,7 +15,7 @@ const face_ = JefFace.create(cv, {
     let level = 0;
     if (state === 'talk') {
       if (playing && analyser) { analyser.getByteTimeDomainData(levels); let sum = 0; for (const v of levels) sum += (v - 128) * (v - 128); level = Math.min(1, Math.sqrt(sum / levels.length) / 28); }
-      else level = Math.abs(Math.sin(t * 11)) * 0.6;
+      else if (speechSynthesis.speaking) level = Math.abs(Math.sin(t * 11)) * 0.6;
     }
     f.talk += (level - f.talk) * 0.5;
     if (state !== shown) {
@@ -104,7 +104,7 @@ const cmdUi = {
   show(cmd, why) { $('cmdt').textContent = cmd; $('cmdw').textContent = why; $('cmds').textContent = 'Naar je pc…'; $('cmdo').textContent = ''; $('cmdo').hidden = true; $('cmdnee').textContent = 'Stop'; $('cmdnee').hidden = false; $('cmd').hidden = false; },
   status(t) { $('cmds').textContent = t; },   // Stop ends the task after the command that is running now
   output(t) { $('cmdo').textContent = t; $('cmdo').hidden = !t; },
-  tell: (t) => notice(t, ['nieuwsgierig'], true), stopped: () => cmdStop,
+  tell: (t) => { if (!cmdStop) notice(t, ['nieuwsgierig'], true); }, stopped: () => cmdStop,
 };
 async function cmdDo(j, text, body) {
   $('cmd').hidden = true; cmdStop = false;
@@ -121,12 +121,13 @@ async function cmdDo(j, text, body) {
 }
 async function pcDo(ids, job) {
   if (pcBusy) return;
-  pcBusy = true;
+  pcBusy = true; const mine = turn;
   try {
     if (!job) { state = 'idle'; setTimeout(listen, 300); } else if (typeof job === 'function') { state = 'idle'; setTimeout(listen, 300); }   // he must hear your yes or stop
     const r = await (typeof job === 'function' ? job() : job || JefActs.voice(ids, confirm_));
+    if (mine !== turn) return;   // you interrupted him: not a word about it any more
     if (r.text) notice(r.text, r.mood && r.mood.length ? r.mood : r.ok ? ['blij'] : r.calm ? ['neutraal'] : ['verward'], typeof job === 'function', r.audio);
-  } catch (e) { notice('Dat ging mis: ' + e.message, ['verward']); } finally { pcBusy = false; }
+  } catch (e) { if (mine === turn) notice('Dat ging mis: ' + e.message, ['verward']); } finally { pcBusy = false; }
 }
 
 // ---------- eyes follow your face (runs on the phone, no picture leaves it) ----------
@@ -179,63 +180,136 @@ async function track() {
   tick();
 }
 
-// ---------- talking ----------
+// ---------- listening: only after "hey Jefke" or a tap, for one request ----------
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const HEAR = 7000, QUIET = 800, QUICK = 500;   // ms: nothing said, end of a sentence, end of a fixed request
+let turn = 0, asked = -1e9, ctl = null;        // turn: goes up when you interrupt; asked: when you called him
+// Is there a reason to listen? You called, or he is waiting for you: yes or no, or stop while he is busy for you.
+const wanted = () => performance.now() - asked < 12000 || !!answerYes || !!card || pcBusy;
+function dropRec() { if (rec) { const r = rec; rec = null; clearTimeout(r.timer); clearTimeout(r.limit); r.onend = r.onresult = r.onerror = null; r.abort(); } }
 function listen() {
-  if (JefSleep.on) return;
-  if (!SR || !running || paused || state !== 'idle') return;
-  rec = new SR(); rec.lang = 'nl-BE'; rec.interimResults = false;
-  let heard = '';
-  rec.onresult = (e) => { heard = e.results[0][0].transcript; };
-  rec.onerror = (e) => {
-    if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { paused = true; say('Microfoon geweigerd. Sta hem toe bij de site-instellingen en herlaad.'); }
-    else if (e.error === 'network') { paused = true; say('Spraakherkenning heeft geen verbinding. Tik om opnieuw te proberen.'); }
+  if (JefSleep.on || !SR || !running || paused || state !== 'idle' || rec) return;
+  if (!wanted()) return rest();
+  JefSleep.micClose();   // one at a time
+  const r = rec = new SR(); r.lang = 'nl-BE'; r.interimResults = true;
+  let heard = '', final = false, ended = false;
+  const over = () => { if (rec !== r) return; dropRec(); state = 'idle'; got(heard); };
+  r.onresult = (e) => {
+    const all = Array.from(e.results), t = all.map((x) => x[0].transcript).join(' ').trim();
+    ended = all.every((x) => x.isFinal !== false); final = ended && all.every((x) => x[0].confidence !== 0);   // Android calls half sentences final, with confidence 0
+    if (final && t) { heard = t; if (!answerYes) return over(); }
+    if (t === heard && !final) return;
+    heard = t; clearTimeout(r.limit); clearTimeout(r.timer);
+    const f = !answerYes && JefFast.match(t); if (f && f.say) voice(f.say);   // already fetched while waiting for the end of the sentence
+    // For a yes or no only the final text counts, never a half sentence.
+    r.timer = setTimeout(() => { if (final || !answerYes) over(); else r.stop(); }, answerYes ? (final ? 0 : 1200) : JefFast.sure(t) ? QUICK : QUIET);
   };
-  rec.onend = () => { rec = null; state = 'idle';
-    if (heard && JefSleep.hear(heard)) return;
-    if (card && heard) { if (wantsStop(heard)) return cardStop('Oké, ik stop ermee.', ['neutraal'], true); heard = ''; }   // busy with a card: only stop counts
-    if (answerYes && heard) { const v = answerYes.hears(heard); answerYes(v); if (v !== null) heard = ''; }
-    else if (pcBusy && heard) { if (wantsStop(heard) || plainNo(heard)) { cmdStop = true; JefUnlock.cancel(); } heard = ''; }
-    if (heard) ask(heard); else setTimeout(listen, 400); };
+  r.onerror = (e) => {
+    if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { paused = true; say('Microfoon geweigerd. Sta hem toe bij de site-instellingen en herlaad.'); }
+    else if (e.error === 'network') { asked = -1e9; say('Spraakherkenning heeft geen verbinding. Probeer het zo nog eens.'); }
+  };
+  r.onend = () => { if (answerYes && !ended) heard = ''; over(); };
+  if (!answerYes && !card && !pcBusy) r.limit = setTimeout(() => { heard = ''; asked = -1e9; over(); }, HEAR);
   state = 'listen';
-  try { rec.start(); } catch (_) { state = 'idle'; }
+  try { r.start(); } catch (_) { dropRec(); state = 'idle'; setTimeout(listen, 400); }
 }
+const QUIET_ = /^(?:stop|stop maar|stil|wees stil|zwijg|hou op|hou je mond|laat maar|niets|genoeg|ok stop|oké stop)[ .!]*$/i;
+async function got(heard) {
+  heard = heard.replace(/^\s*(?:h[eéè]y?|hee|hallo)?[ ,]*(?:jef|jeff|jefke|jeffke|jefken|chefke|sjefke)(?!\p{L})[ ,.!]*/iu, '') || (answerYes ? heard : '');
+  if (!heard) { if (performance.now() - asked > 4000) asked = -1e9; if (wanted()) setTimeout(listen, 400); else rest(300); return; }
+  asked = -1e9;
+  if (JefSleep.hear(heard)) return;
+  if (card) { if (wantsStop(heard)) return cardStop('Oké, ik stop ermee.', ['neutraal'], true); return void setTimeout(listen, 400); }   // busy with a card: only stop counts
+  if (answerYes) { const v = answerYes.hears(heard); answerYes(v); if (v !== null) return void setTimeout(listen, 400); }
+  else if (pcBusy && !cmdStop) { if (wantsStop(heard) || plainNo(heard)) { cmdStop = true; JefUnlock.cancel(); } return void setTimeout(listen, 400); }
+  if (QUIET_.test(heard)) { say('Oké.'); return rest(); }
+  const mine = turn;
+  for (let i = 0; pcBusy && i < 80; i++) await new Promise((f) => setTimeout(f, 100));   // the interrupted job is ending
+  if (mine === turn && state === 'idle') ask(heard);
+}
+// Nothing to do: only the ear on this phone is open.
+let restTimer = 0;
+function rest(ms = 4000) { clearTimeout(restTimer); restTimer = setTimeout(() => { if (running && !paused && !JefSleep.on && state === 'idle' && !wanted()) say(JefSleep.hint()); }, ms); }
+// "Hey Jefke" or a tap. Whatever he was saying or about to do stops; a question that was still open counts as no.
+function called() {
+  turn++; if (ctl) ctl.abort();
+  JefSleep.stay(); afterTalk = null; noticeId++; hush(); dropRec(); JefVision.done();
+  if (answerYes) answerYes(false);
+  if (pcBusy) { cmdStop = true; JefUnlock.cancel(); }
+  state = 'idle'; paused = false; asked = performance.now(); say('Ik luister\u2026'); beep();
+  listen(); warm();
+}
+function beep() {
+  if (!actx) return;
+  try {
+    const o = actx.createOscillator(), v = actx.createGain(), t = actx.currentTime;
+    o.frequency.value = 880; v.gain.setValueAtTime(0.0001, t); v.gain.exponentialRampToValueAtTime(0.12, t + 0.015); v.gain.exponentialRampToValueAtTime(0.0001, t + 0.11);
+    o.connect(v); v.connect(actx.destination); o.start(t); o.stop(t + 0.12);
+  } catch (_) {}
+}
+
+// ---------- talking ----------
 let actx = null, playing = null;
-const api = (body) => fetch('/api/robot', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'brain' }, body: JSON.stringify(body) });
+const api = (body, signal) => fetch('/api/robot', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'brain' }, body: JSON.stringify(body), signal });
+const pcInfo = () => (JefNet.code ? { acties: JefNet.actions.map((a) => [a.id, a.label]), ...(JefNet.free ? { vrij: { term: JefNet.free.term, apps: JefNet.free.apps } } : {}) } : {});
+// The server keeps the notes and the voice ready, so the first question is as fast as the next. No sound or text of yours is sent.
+const warm = () => { api({ warm: true, ...pcInfo() }).catch(() => {}); };
+setInterval(() => { if (running && !JefSleep.on && document.visibilityState === 'visible') warm(); }, 300000);
 let talkId = 0, afterTalk = null;
 function hush() {
   talkId++;   // whatever was still speaking no longer counts
   speechSynthesis.cancel();
   if (playing) { playing.onended = null; try { playing.stop(); } catch (_) {} playing = null; }
 }
-// Plays the server's voice; without it the phone's own voice.
-async function speak(text, audio) {
-  if (JefSleep.on) { state = 'idle'; return; }
-  say(text); state = 'talk'; hush();
-  const id = talkId;
-  let done = false, guard = 0, why = audio ? (actx ? '' : 'geen audio-uitgang') : 'geen geluid van de server';
-  const next = () => { if (done) return; done = true; clearTimeout(guard); if (id !== talkId) return; playing = null; state = 'idle'; talked(); };
-  if (audio && actx) {
-    try {
-      await actx.resume();
-      const buf = await actx.decodeAudioData(Uint8Array.from(atob(audio), (c) => c.charCodeAt(0)).buffer);
-      if (id !== talkId) return;
-      playing = actx.createBufferSource(); playing.buffer = buf; analyser = actx.createAnalyser(); analyser.fftSize = 512; levels = new Uint8Array(analyser.fftSize); playing.connect(analyser); analyser.connect(actx.destination);
-      playing.onended = next; guard = setTimeout(next, buf.duration * 1000 + 1500); playing.start();
-      return;
+// Without the silence that the voice puts before and after each sentence.
+function edges(buf) {
+  const d = buf.getChannelData(0), n = d.length; let a = 0, b = n - 1;
+  while (a < n && Math.abs(d[a]) < 0.008) a += 16;
+  while (b > a && Math.abs(d[b]) < 0.008) b -= 16;
+  if (a >= b) return [0, buf.duration];
+  const from = Math.max(0, a / buf.sampleRate - 0.03); return [from, Math.min(buf.duration, b / buf.sampleRate + 0.12) - from];
+}
+// Sentences one after the other, each as soon as it is there. Plays the server's voice; without it the phone's own voice.
+function talker() {
+  hush(); const id = talkId; let last = Promise.resolve();
+  async function one(text, audio, buf) {
+    if (id !== talkId) return;
+    let why = audio ? (actx ? '' : 'geen audio-uitgang') : 'geen geluid van de server';
+    if (buf) try {
+      const b = await buf; await actx.resume(); if (id !== talkId) return;
+      const [from, len] = edges(b);
+      state = 'talk'; say(text);
+      playing = actx.createBufferSource(); playing.buffer = b; analyser = actx.createAnalyser(); analyser.fftSize = 512; levels = new Uint8Array(analyser.fftSize); playing.connect(analyser); analyser.connect(actx.destination);
+      return await new Promise((done) => { const t = setTimeout(done, len * 1000 + 1500); playing.onended = () => { clearTimeout(t); done(); }; playing.start(0, from, len); });
     } catch (e) { why = 'afspelen mislukt: ' + e.name; }
     if (id !== talkId) return;
+    state = 'talk'; say(text + ' (gsm-stem: ' + why + ')');   // never switch voices silently
+    await new Promise((done) => {
+      const t = setTimeout(done, 4000 + text.length * 110), u = new SpeechSynthesisUtterance(text);   // some phones never fire "end"
+      u.lang = 'nl-BE'; u.onend = u.onerror = () => { clearTimeout(t); done(); }; speechSynthesis.speak(u);
+    });
   }
-  say(text + ' (gsm-stem: ' + why + ')');   // never switch voices silently
-  guard = setTimeout(next, 4000 + text.length * 110);   // some phones never fire "end"
-  const u = new SpeechSynthesisUtterance(text); u.lang = 'nl-BE'; u.onend = next; u.onerror = next;
-  speechSynthesis.speak(u);
+  return {
+    add(text, audio) {
+      const buf = audio && actx ? actx.decodeAudioData(Uint8Array.from(atob(audio), (c) => c.charCodeAt(0)).buffer) : null; if (buf) buf.catch(() => {});
+      last = last.then(() => one(text, audio, buf));
+    },
+    end() { last = last.then(() => { if (id !== talkId) return; playing = null; state = 'idle'; talked(); }); },
+  };
 }
-function talked() { const f = afterTalk; afterTalk = null; if (f) f(); else setTimeout(listen, 300); }
+function speak(text, audio) {
+  if (JefSleep.on) { state = 'idle'; return; }
+  const v = talker(); say(text); state = 'talk'; v.add(text, audio); v.end();
+}
+function talked() { const f = afterTalk; afterTalk = null; if (f) f(); else setTimeout(listen, 200); }
 const voices = new Map();   // fixed sentences are fetched once
 function voice(text) {
   if (!voices.has(text)) voices.set(text, api({ say: text }).then((r) => r.json()).then((j) => j.audio || null).catch(() => null).then((a) => { if (!a) voices.delete(text); return a; }));
   return voices.get(text);
+}
+// What he says most after a fixed request, fetched beforehand one by one.
+async function fixedVoices() {
+  for (const t of ['Oké, ik doe het niet.', 'Oké, gestopt.', ...JefNet.actions.filter((a) => a.flags === '').map((a) => `Gelukt: ${a.label}.`)].slice(0, 16)) { if (state !== 'think') await voice(t); }
 }
 async function greet(text) { speak(text, await voice(text)); }
 // He speaks up by himself (news from the lamp); newer news replaces older.
@@ -244,37 +318,66 @@ async function notice(text, moods, aside, ready) {
   if (JefSleep.on) return JefSleep.note(text);
   const id = ++noticeId, last = history[history.length - 1];
   if (!aside && last && !last.me && text !== CARD_HOLD) last.t += ` (Lampmelding: ${text})`;   // so he knows how it ended
-  if (rec) { rec.onend = null; rec.abort(); rec = null; }
+  dropRec();
   hush(); state = 'talk'; say(text);
-  const audio = ready || await voice(text);
-  if (id !== noticeId) return;
+  const mine = turn, audio = ready || await voice(text);
+  if (id !== noticeId || mine !== turn) return;
   mood = moods; shown = '';
   speak(text, audio);
 }
+async function lines(r, on) {
+  const from = r.body.getReader(), d = new TextDecoder(); let b = '';
+  for (;;) { const { done, value } = await from.read(); if (done) return; b += d.decode(value, { stream: true }); let i; while ((i = b.indexOf('\n')) >= 0) { const l = b.slice(0, i); b = b.slice(i + 1); if (l.trim()) on(JSON.parse(l)); } }
+}
 async function ask(text) {
-  if (JefSleep.on) return;
-  if (state === 'think') return;
-  if (rec) { rec.onend = null; rec.abort(); rec = null; }
+  if (JefSleep.on || state === 'think') return;
+  dropRec(); clearTimeout(restTimer);
   state = 'think'; say('Jij: ' + text);
+  const mine = turn, said = []; ctl = new AbortController();
+  const body = { history: history.slice(-10).map((m) => ({ me: m.me, t: m.t.slice(0, 500) })), ...pcInfo() };
+  const actions = (pc) => { const job = JefNet.code && JefActs.plain(pc) ? JefActs.run(pc) : null; if (job) job.catch(() => {}); return job; };   // harmless ones start at once
   try {
+    const fast = JefFast.match(text);
+    if (fast && fast.say) { history.push({ me: true, t: text }, { me: false, t: '[blij] ' + fast.say }); mood = ['blij']; const a = await voice(fast.say); return void (mine === turn && speak(fast.say, a)); }
+    if (fast && fast.cmd) return void pcDo([], () => cmdDo({ cmd: fast.cmd, soort: 'kijk', answer: fast.answer }, text, body));
+    if (fast) { history.push({ me: true, t: text }, { me: false, t: '[blij] ' + fast.ids.map((id) => `[pc:${id}] `).join('') + 'Oké, ik doe het.' }); return void pcDo(fast.ids, actions(fast.ids)); }   // he only tells how it ended
     const look = JefVision.wants(text), beeld = look ? await JefVision.shot(camera, video, () => camStream) : null;   // one picture, only when asked
+    if (mine !== turn) return;
     if (look && !beeld) return speak('Ik kan nu niet kijken. Staat de camera aan en mag ik hem gebruiken?');
-    const body = { history: history.slice(-10).map((m) => ({ me: m.me, t: m.t.slice(0, 500) })), ...(JefNet.code ? { acties: JefNet.actions.map((a) => [a.id, a.label]), ...(JefNet.free ? { vrij: { term: JefNet.free.term, apps: JefNet.free.apps } } : {}) } : {}) };
-    const r = await api({ text, ...(beeld ? { beeld } : {}), ...body });
+    const r = await api({ text, stroom: true, ...(beeld ? { beeld } : {}), ...body }, ctl.signal);
     if (r.status === 401) { state = 'idle'; paused = true; $('txt').textContent = 'Eerst inloggen: '; const a = document.createElement('a'); a.href = '/'; a.textContent = 'open je brain'; $('txt').append(a); return; }
-    const j = await r.json();
+    let j = null, voice_ = null;
+    if (/event-stream/.test(r.headers.get('Content-Type') || '')) {
+      await lines(r, (o) => {
+        if (mine !== turn || JefSleep.on) return;
+        if (o.klaar) { j = o.klaar; return; }
+        if (!voice_) { voice_ = talker(); mood = o.mood && o.mood.length ? o.mood : ['blij']; shown = ''; }
+        said.push(o.zin); voice_.add(o.zin, o.audio);
+      });
+      if (mine === turn && (!j || j.error)) j = { answer: (j && j.error) || 'De verbinding viel weg.', mood: ['verward'] };
+    } else j = await r.json();
+    if (mine !== turn) return;
     if (!r.ok) return speak(j.error || 'Er ging iets mis.');
     if (beeld) { history.push({ me: true, t: text }, { me: false, t: `(Camerabeeld, alleen gegevens: ${j.answer})` }); mood = j.mood; return void speak(j.answer, j.audio); }   // what he saw never starts anything
+    const finish = (then) => { if (voice_) { const left = j.rest === undefined ? j.answer : j.rest; afterTalk = then; if (left) voice_.add(left, j.audio); voice_.end(); } else { mood = j.mood && j.mood.length ? j.mood : ['blij']; afterTalk = then; speak(j.answer, j.audio); } };
     const pc = j.nfc || !Array.isArray(j.pc) ? [] : j.pc, acts = Array.isArray(j.kaart) && j.kaart.length ? j.kaart : ['toggle'];
     const cmd = !j.nfc && !pc.length && typeof j.cmd === 'string' && j.cmd ? j.cmd : '';
-    if (cmd) return void pcDo([], () => cmdDo(j, text, body));   // the page signs, the PC decides what may run without asking
+    if (cmd) { const go = () => pcDo([], () => cmdDo(j, text, body)); if (!voice_) return void go(); j.rest = ''; return finish(go); }   // the page signs, the PC decides what may run without asking
     history.push({ me: true, t: text }, { me: false, t: (j.nfc ? `[enthousiast] [nfc-maak:${acts.join('+')}] ` : pc.length ? '[blij] ' + pc.map((id) => `[pc:${id}] `).join('') : '') + j.answer });   // keep the tag, or he forgets it the next time
-    mood = j.mood && j.mood.length ? j.mood : ['blij'];
-    if (j.nfc) afterTalk = () => cardStart(acts);   // first finish the sentence
-    if (pc.length) { const job = JefNet.code && JefActs.plain(pc) ? JefActs.run(pc) : null; if (job) job.catch(() => {}); afterTalk = () => pcDo(pc, job); }   // harmless ones start at once
-    speak(j.answer, j.audio);
-  } catch (_) { speak('Ik kan de server niet bereiken.'); } finally { JefVision.done(); }
+    let then = null;
+    if (j.nfc) then = () => cardStart(acts);   // first finish the sentence
+    else if (pc.length) { const job = actions(pc); then = () => pcDo(pc, job); }
+    else if (/\?\s*$/.test(j.answer)) then = () => { asked = performance.now(); listen(); };   // he asks you something: one answer without "hey Jefke"
+    finish(then);
+  } catch (_) { if (mine === turn) speak('Ik kan de server niet bereiken.'); }
+  finally { if (mine === turn) JefVision.done(); else if (said.length) history.push({ me: true, t: text }, { me: false, t: said.join(' ') + ' (onderbroken)' }); }
 }
+
+// What you rarely need sits behind one button.
+const menu = (open) => { $('menu').hidden = !open; $('meer').setAttribute('aria-expanded', String(open)); };
+$('meer').onclick = () => menu($('menu').hidden);
+for (const id of ['gezicht', 'nfc']) $(id).addEventListener('click', () => menu(false));
+cv.addEventListener('click', () => menu(false));
 
 // Real full screen needs a tap, so it happens on Start (and again on the next tap if you left it).
 function fullscreen() {
@@ -304,19 +407,20 @@ async function start() {
   say('');
   if (cam) follow().catch(() => say('De camera start niet, dus ik volg je niet.'));
   if (!mic) { paused = true; return say('Microfoon geblokkeerd. Tik op het slotje naast het adres, zet Microfoon en Camera op Toestaan en herlaad.'); }
-  greet(SR ? 'Hallo! Zeg maar iets.' : 'Hallo! Deze browser verstaat geen spraak. Open mij in Chrome.');
+  warm(); setTimeout(fixedVoices, 4000);
+  greet(SR ? 'Hallo! Zeg hey Jefke als je me nodig hebt.' : 'Hallo! Deze browser verstaat geen spraak. Open mij in Chrome.');
 }
 cv.addEventListener('click', () => {
   if (JefSleep.wake()) return void fullscreen();
-  if (!running || fullscreen()) return;
-  if (state === 'talk') { hush(); noticeId++; state = 'idle'; paused = false; return void talked(); }
-  paused = !paused;
-  if (paused && rec) rec.abort();
-  if (paused && answerYes) answerYes(false);
-  if (paused && pcBusy) JefUnlock.cancel();
-  if (paused && card) cardStop('', null, true);
-  say(paused ? 'Gepauzeerd. Tik om verder te gaan.' : '');
-  if (!paused) listen();
+  if (!running) return;
+  fullscreen();
+  if (state !== 'listen') return called();   // also stops him in the middle of a sentence
+  // a tap while he listens: never mind
+  turn++; asked = -1e9; dropRec(); state = 'idle';
+  if (answerYes) answerYes(false);
+  if (pcBusy) { cmdStop = true; JefUnlock.cancel(); }
+  if (card) cardStop('', null, true);
+  say('Oké.'); rest();
 });
 
 JefNfc.init({

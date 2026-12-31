@@ -1,6 +1,6 @@
 'use strict';
 // Listens for "hey Jefke" on the phone itself (Vosk, small Dutch model). No sound and no text ever leaves this worker: it only says "wake".
-// In:  { audio: Float32Array (16 kHz, mono), at: Date.now() }
+// In:  { audio: Float32Array (16 kHz, mono), at: Date.now() } | { fresh } (the microphone was just opened)
 // Out: { ready } | { wake } | { slow } (this phone cannot keep up) | { error }
 importScripts('vosk.js?v=1');
 const RATE = 16000, FRAME = 320;   // 20 ms
@@ -35,15 +35,22 @@ async function load() {
   postMessage({ ready: true });
 }
 
-function check(json) {
+// now: the sentence is still going on, so only "hey Jefke" itself counts
+function check(json, now) {
   const w = JSON.parse(json).result || [], sure = (i, min) => !!w[i] && w[i].conf >= min;
   for (let i = 0; i + 1 < w.length; i++) {
     if (w[i].word !== 'jef' || w[i + 1].word !== 'ke') continue;
     const hey = i > 0 && /^h[eé]y?$/.test(w[i - 1].word) && sure(i - 1, SURE) && sure(i, SURE) && sure(i + 1, SURE);
     // "hey" is short and often lost in a room: then the name must be clear and be all that was said
-    const alone = i < 2 && w.length === i + 2 && sure(i, 0.9) && sure(i + 1, 0.9);
-    if (hey || alone) return postMessage({ wake: true });
+    const alone = !now && i < 2 && w.length === i + 2 && sure(i, 0.9) && sure(i + 1, 0.9);
+    if (hey || alone) { postMessage({ wake: true }); return true; }
   }
+}
+// Not waiting for the end of the sentence: he reacts at once, also in the middle of "hey Jefke, zet de muziek zachter".
+let near = 0;
+function early() {
+  if (!/(^| )h[eé]y? jef ke( |$)/.test(JSON.parse(rec.PartialResult()).partial || '')) { near = 0; return; }
+  if (++near === 3) check(rec.FinalResult(), true);
 }
 let gain = 1;   // quiet speech from across the room is made louder
 function louder(x) { let top = 0.02; for (const v of x) top = Math.max(top, Math.abs(v)); gain = Math.min(gain, 0.5 / top); }
@@ -52,13 +59,14 @@ function feed(x) {
   if (x.length > room) { if (buf) vosk._free(buf); room = x.length; buf = vosk._malloc(room * 4); }
   const y = vosk.HEAPF32.subarray(buf >> 2, (buf >> 2) + x.length);
   for (let i = 0; i < x.length; i++) y[i] = Math.max(-1, Math.min(1, x[i] * gain)) * 32768;
-  if (rec.AcceptWaveform(buf, x.length)) check(rec.Result());
+  if (rec.AcceptWaveform(buf, x.length)) { near = 0; check(rec.Result()); } else early();
 }
 
 // Silence costs nothing: only sound that stands out from the background goes to the recogniser.
 let floor = 0.001, pre = [], open = false, quiet = 0, late = 0, skipping = false;
 onmessage = ({ data }) => {
   if (!rec) return;
+  if (data.fresh) { rec.FinalResult(); open = skipping = false; pre = []; quiet = near = 0; return; }
   const lag = Date.now() - data.at;
   if (skipping) { if (lag > 400) return; skipping = false; }
   if (lag > 6000) { skipping = true; open = false; pre = []; rec.FinalResult(); if (++late >= 3) postMessage({ slow: true }); return; }
@@ -72,11 +80,11 @@ onmessage = ({ data }) => {
   if (loud) quiet = 0; else quiet += data.audio.length / RATE;
   if (!open) {
     pre.push(data.audio);
-    if (!loud) { while (pre.length > 4) pre.shift(); return; }
+    if (!loud) { while (pre.length > 8) pre.shift(); return; }
     open = true; gain = 12; for (const x of pre) louder(x); for (const x of pre) feed(x); pre = [];
     return;
   }
   feed(data.audio);
-  if (quiet > 0.6) { open = false; check(rec.FinalResult()); late = Math.max(0, late - 0.2); }
+  if (quiet > 0.6) { open = false; near = 0; check(rec.FinalResult()); late = Math.max(0, late - 0.2); }
 };
 load().catch((e) => postMessage({ error: String((e && e.message) || e) }));

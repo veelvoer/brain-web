@@ -4,25 +4,28 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#000000">
 <title>Jefke</title>
-<link rel="stylesheet" href="robot.css?v=13">
+<link rel="stylesheet" href="robot.css?v=14">
 <link rel="stylesheet" href="vision.css?v=1">
 <canvas id="c" aria-label="Gezicht van Jef"></canvas>
 <p id="txt" role="status"></p>
-<button id="cam" hidden role="switch" aria-checked="false">Webcam naar pc: uit</button>
-<button id="gezicht" hidden>Gezicht ontgrendelen</button>
-<button id="nfc" hidden>Pc &amp; kaarten</button>
-<button id="lampnu" hidden>Verbind mijn lamp</button>
+<button id="meer" class="los" data-i="menu" aria-label="Menu" title="Menu" aria-expanded="false" aria-controls="menu"></button>
+<div id="menu" hidden>
+  <button id="cam" data-i="webcam" hidden role="switch" aria-checked="false">Webcam naar pc: uit</button>
+  <button id="gezicht" data-i="scan-face" hidden>Gezicht ontgrendelen</button>
+  <button id="nfc" data-i="credit-card" hidden>Pc &amp; kaarten</button>
+</div>
+<button id="lampnu" data-i="lamp" hidden>Verbind mijn lamp</button>
 <div id="gpaneel" role="dialog" aria-label="Gezicht ontgrendelen" hidden>
   <h2>Gezicht ontgrendelen</h2>
   <p id="gmsg" role="status"></p>
   <div id="gcodebox">
     <input id="gcode" aria-label="Koppelcode" placeholder="XXXX-XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="24">
-    <button id="gleer">Leer mijn gezicht</button>
+    <button id="gleer" data-i="scan-face">Leer mijn gezicht</button>
   </div>
-  <button id="gtest" hidden>Probeer nu</button>
-  <button id="gaan" hidden>Zet uit</button>
-  <button id="gweg" hidden>Vergeet mijn gezicht</button>
-  <button id="gdicht">Sluit</button>
+  <button id="gtest" data-i="play" hidden>Probeer nu</button>
+  <button id="gaan" data-i="power" hidden>Zet uit</button>
+  <button id="gweg" data-i="trash-2" hidden>Vergeet mijn gezicht</button>
+  <button id="gdicht" data-i="x">Sluit</button>
   <p class="klein">Je gezicht en de code blijven op deze gsm. Handig, maar minder veilig dan je wachtwoord.</p>
 </div>
 <div id="npaneel" role="dialog" aria-label="Pc en kaarten" hidden>
@@ -32,34 +35,34 @@
   <p id="nmsg" role="status"></p>
   <div id="ncodebox">
     <input id="ncode" aria-label="Koppelcode" placeholder="XXXX-XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="24">
-    <button id="nbewaar">Koppel mijn pc</button>
+    <button id="nbewaar" data-i="link">Koppel mijn pc</button>
   </div>
   <div id="nbox">
-    <button id="nslot">Zet pc op slot</button>
+    <button id="nslot" data-i="lock">Zet pc op slot</button>
     <ul id="nlijst" aria-label="Kaarten"></ul>
     <label id="nnieuw">Nieuwe kaart: <select id="nkies" aria-label="Wat de nieuwe kaart doet"></select></label>
-    <button id="nmaak">Kaart toevoegen</button>
-    <button id="naan" hidden>Kaartlezer aanzetten</button>
+    <button id="nmaak" data-i="plus">Kaart toevoegen</button>
+    <button id="naan" data-i="nfc" hidden>Kaartlezer aanzetten</button>
     <p id="noud" class="klein" hidden>Zet de nieuwste jef-nfc op je pc om kaarten meer te laten doen.</p>
     <p id="nlees" class="klein"></p>
   </div>
-  <button id="nweg" hidden>Vergeet pc en kaarten</button>
-  <button id="ndicht">Sluit</button>
+  <button id="nweg" data-i="trash-2" hidden>Vergeet pc en kaarten</button>
+  <button id="ndicht" data-i="x">Sluit</button>
 </div>
-<button id="pc" hidden></button>
+<button id="pc" data-i="monitor" hidden></button>
 <div id="cmd" role="dialog" aria-label="Commando voor je pc" hidden>
   <p id="cmdw"></p>
   <pre id="cmdt"></pre>
   <p id="cmds" role="status"></p>
   <pre id="cmdo" hidden></pre>
-  <button id="cmdnee">Nee</button>
+  <button id="cmdnee" data-i="x">Nee</button>
 </div>
 <div id="tik" role="alert" hidden><strong id="tikt"></strong><span id="tiks"></span></div>
 <div id="start">
   <h1>Jefke</h1>
-  <button id="go">Start</button>
-  <button id="lamp" hidden>Verbind mijn lamp</button>
-  <p>Sta camera en microfoon toe. Daarna praat je gewoon; tik op het scherm om te pauzeren.</p>
+  <button id="go" data-i="play">Start</button>
+  <button id="lamp" data-i="lamp" hidden>Verbind mijn lamp</button>
+  <p>Sta camera en microfoon toe. Zeg daarna “hey Jefke” of tik op het scherm als je hem nodig hebt.</p>
 </div>
 <script src="pico.js?v=1"></script>
 <script src="face.js?v=1"></script>
@@ -68,8 +71,9 @@
 <script src="net.js?v=5"></script>
 <script src="unlock.js?v=5"></script>
 <script src="actions.js?v=3"></script>
-<script src="nfc.js?v=6"></script>
+<script src="nfc.js?v=7"></script>
 <script src="vision.js?v=1"></script>
-<script src="sleep.js?v=2"></script>
-<script src="robot.js?v=21"></script>
+<script src="fast.js?v=1"></script>
+<script src="sleep.js?v=3"></script>
+<script src="robot.js?v=22"></script>
 </html>
