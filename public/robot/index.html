@@ -4,10 +4,11 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#000000">
 <title>Jefke</title>
-<link rel="stylesheet" href="robot.css?v=14">
+<link rel="stylesheet" href="robot.css?v=15">
 <link rel="stylesheet" href="vision.css?v=1">
 <canvas id="c" aria-label="Gezicht van Jef"></canvas>
 <p id="txt" role="status"></p>
+<div id="oor" data-s="" aria-hidden="true"><i></i><i></i><i></i></div>
 <button id="meer" class="los" data-i="menu" aria-label="Menu" title="Menu" aria-expanded="false" aria-controls="menu"></button>
 <div id="menu" hidden>
   <button id="cam" data-i="webcam" hidden role="switch" aria-checked="false">Webcam naar pc: uit</button>
@@ -65,7 +66,7 @@
   <p>Sta camera en microfoon toe. Zeg daarna “hey Jefke” of tik op het scherm als je hem nodig hebt.</p>
 </div>
 <script src="pico.js?v=1"></script>
-<script src="face.js?v=1"></script>
+<script src="face.js?v=2"></script>
 <script src="motion.js?v=4"></script>
 <script src="webcam.js?v=3"></script>
 <script src="net.js?v=5"></script>
@@ -75,5 +76,5 @@
 <script src="vision.js?v=1"></script>
 <script src="fast.js?v=1"></script>
 <script src="sleep.js?v=3"></script>
-<script src="robot.js?v=22"></script>
+<script src="robot.js?v=23"></script>
 </html>

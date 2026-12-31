@@ -85,4 +85,18 @@ button[data-i]::before { content: ''; flex: none; width: 18px; height: 18px; bac
 #menu { position: fixed; z-index: 5; top: calc(64px + env(safe-area-inset-top)); right: calc(12px + env(safe-area-inset-right)); display: flex; flex-direction: column; gap: 4px; max-width: 84%; padding: 6px; background: #111316; border: 1px solid #3a3d44; border-radius: 20px; }
 #menu[hidden] { display: none; }
 #menu button { justify-content: flex-start; font-size: 15px; padding: 8px 16px; text-align: left; background: transparent; border-color: transparent; border-radius: 14px; }
+/* What his ears do: listening, waiting for your reply (the line runs out), thinking. Only transform and opacity move: cheap on a slow phone. */
+#oor { position: fixed; left: 50%; bottom: calc(144px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; align-items: center; justify-content: center; gap: 7px; min-width: 116px; padding: 9px 18px; overflow: hidden; border-radius: 999px; font-size: 15px; background: #111316; color: #dde3e8; pointer-events: none; }
+#oor[data-s=""] { display: none; }
+#oor i { width: 9px; height: 9px; border-radius: 50%; background: #4cd07d; animation: oor 1s ease-in-out infinite alternate; }
+#oor i + i { display: none; }
+#oor[data-s="hoor"]::after { content: 'Ik luister'; }
+#oor[data-s="ja"]::after { content: 'Ja of nee?'; }
+#oor[data-s="verder"]::after { content: 'Zeg maar'; }
+#oor[data-s="verder"]::before { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: #4cd07d; transform-origin: left; animation: oorweg var(--duur, 6s) linear forwards; }
+#oor[data-s="denk"] i { display: block; background: #ffb48a; animation-duration: .45s; }
+#oor[data-s="denk"] i:nth-child(2) { animation-delay: .15s; }
+#oor[data-s="denk"] i:nth-child(3) { animation-delay: .3s; }
+@keyframes oor { from { opacity: .3; transform: scale(.75); } to { opacity: 1; transform: scale(1.1); } }
+@keyframes oorweg { to { transform: scaleX(0); } }
 #menu #cam.on { background: #7a1616; border-color: #ff5a4a; }
