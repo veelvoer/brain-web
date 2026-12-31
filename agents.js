@@ -46,7 +46,8 @@ function describe(tool, arg) {
     case 'patch': return ['build', file ? `Edited ${file}` : 'Edited a file'];
     case 'execute_code': return ['build', 'Ran a script'];
     case 'vision_analyze': return ['check', 'Looked at an image'];
-    case 'browser_exec': return ['check', 'Used the browser'];
+    // the browser label is a sentence written for the user, unlike other arguments
+    case 'browser_exec': return ['check', /^[A-Z][a-z]+ [\w ,'()&-]{4,80}\.{0,3}$/.test(a) ? redact(a, 90) : 'Used the browser'];
     case 'skill_manage': return ['wrap', 'Saved what it learned'];
     case 'terminal':
       if (/git .*(push|commit)|systemctl.*restart|rsync|deploy/i.test(a)) return ['publish', 'Published changes'];
@@ -169,16 +170,49 @@ function createAgents({ home, bad, sendJson }) {
     }
     return out.sort((a, b) => b.m - a.m);
   }
-  function delegationStates() {
+  // Main chats and scheduled agents from the Hermes database: only names, times, counts and tool names are selected, never message text.
+  const sessionTools = new Map();
+  function database(now) {
+    const out = { states: new Map(), chats: [], cron: [] };
+    let db;
     try {
-      const { DatabaseSync } = require('node:sqlite');
-      const db = new DatabaseSync(path.join(home, 'state.db'), { readOnly: true });
-      try { return new Map(db.prepare('select delegation_id id, state from async_delegations').all().map((r) => [r.id, r.state])); } finally { db.close(); }
-    } catch { return new Map(); }
+      db = new (require('node:sqlite').DatabaseSync)(path.join(home, 'state.db'), { readOnly: true });
+      for (const r of db.prepare('select delegation_id id, state from async_delegations').all()) out.states.set(r.id, r.state);
+      const rows = db.prepare(`select id, source, model, title, started_at s, ended_at e, end_reason r, last_activity_at l, tool_call_count c from sessions
+        where source not in ('subagent', 'tool') and max(started_at, coalesce(last_activity_at, 0)) > ? order by max(started_at, coalesce(last_activity_at, 0)) desc limit 40`).all(now / 1000 - 7 * 86400);
+      const q = db.prepare("select tool_name t, timestamp a from messages where session_id = ? and role = 'tool' order by id desc limit 200");
+      for (const r of rows) {
+        const cron = r.source === 'cron', start = r.s * 1000, last = Math.max(r.l || 0, r.s) * 1000;
+        if (!cron && !r.c) continue;   // opened but never used
+        const key = `${r.c}:${last}`;
+        let hit = sessionTools.get(r.id);
+        if (!hit || hit.key !== key) {
+          hit = { key, events: q.all(r.id).reverse().map((m) => { const [phase, text] = describe(String(m.t || ''), ''); return { at: Math.round(m.a * 1000), tool: String(m.t || '').replace(/[^\w]/g, '').slice(0, 40), text, phase, state: 'ok', secs: 0 }; }) };
+          sessionTools.set(r.id, hit);
+        }
+        const status = cron ? (r.e ? (r.r === 'cron_complete' ? 'done' : 'failed') : now - last > 3600e3 ? 'stopped' : 'running') : !r.e && now - last < 3 * 60e3 ? 'busy' : 'idle';
+        const steps = cron ? deriveSteps(hit.events, status) : [];
+        const a = { id: 's-' + crypto.createHash('sha1').update(r.id).digest('hex').slice(0, 12), kind: cron ? 'cron' : 'chat', title: redact(String(r.title || '').replace(/ · \w+ \d+ [\d:]+$/, ''), 160) || (cron ? 'Scheduled agent' : 'Chat'),
+          source: /^[a-z]{2,20}$/.test(r.source) ? r.source : '', model: model(r.model), status, start: Math.round(start), end: r.e ? Math.round(r.e * 1000) : 0, last: Math.round(last), planned: false, steps,
+          done: steps.filter((x) => x.state === 'done').length, total: steps.length, tools: r.c || 0, summary: '', activity: hit.events.slice(-10).reverse().map(({ at, tool, text, state, secs }) => ({ at, tool, text, state, secs })) };
+        (cron ? out.cron : out.chats).push(a);
+      }
+    } catch (e) { if (!warned) { warned = true; console.error('agents: Hermes database not readable:', e.message); } } finally { if (db) db.close(); }
+    return out;
+  }
+  let warned = false;
+  function jobs() {
+    try {
+      const j = JSON.parse(readSmall(path.join(home, 'cron/jobs.json'), 4 * 1024 * 1024).text);
+      return (Array.isArray(j) ? j : j.jobs || []).filter((x) => x && x.enabled).slice(0, 60).map((x) => ({
+        name: redact(x.name, 80), every: x.schedule && x.schedule.kind === 'interval' ? Number(x.schedule.minutes) || 0 : 0, script: !!x.no_agent,
+        next: Date.parse(x.next_run_at) || 0, last: Date.parse(x.last_run_at) || 0, ok: x.last_status == null ? null : x.last_status === 'ok',
+      })).sort((a, b) => a.next - b.next);
+    } catch { return []; }
   }
 
   function build() {
-    const out = [], allPlans = plans(), states = delegationStates();
+    const now = Date.now(), out = [], allPlans = plans(), { states, chats, cron } = database(now);
     let dirs = [];
     try { dirs = fs.readdirSync(live).filter((d) => /^deleg_[\w-]{1,60}$/.test(d)); } catch { /* none yet */ }
     for (const d of dirs) {
@@ -199,19 +233,21 @@ function createAgents({ home, bad, sendJson }) {
         const steps = plan ? plan.steps.map((s) => ({ ...s })) : deriveSteps(l.events, status);
         if (status !== 'running') for (const s of steps) if (s.state === 'active') s.state = status === 'done' ? 'done' : 'stopped';
         out.push({
-          id, title: redact(t.goal, 260), model: model(t.model || man.model), status, start, end, last: l.last,
+          id, kind: 'agent', title: redact(t.goal, 260), model: model(t.model || man.model), status, start, end, last: l.last,
           planned: !!plan, steps, done: steps.filter((s) => s.state === 'done' || s.state === 'skipped').length, total: steps.length,
           tools: l.events.filter((e) => e.tool).length, summary: l.summary,
           activity: l.events.slice(-14).reverse().map(({ at, tool, text, state, secs }) => ({ at, tool, text, state, secs })),
         });
       }
     }
-    return out.sort((a, b) => (b.status === 'running') - (a.status === 'running') || b.start - a.start || a.id.localeCompare(b.id)).slice(0, 200);
+    const list = out.concat(cron).sort((a, b) => (b.status === 'running') - (a.status === 'running') || b.start - a.start || a.id.localeCompare(b.id)).slice(0, 200);
+    return { live: list.filter((a) => a.status === 'running').concat(chats), past: list.filter((a) => a.status !== 'running'), jobs: jobs() };
   }
   function snapshot() {
     if (snap && Date.now() - snap.at < 1500) return snap;
-    const agents = build();
-    snap = { at: Date.now(), agents, v: crypto.createHash('sha1').update(JSON.stringify(agents)).digest('hex').slice(0, 12) };
+    const { live: now, past, jobs: planned } = build();
+    const hash = (x) => crypto.createHash('sha1').update(JSON.stringify(x)).digest('hex').slice(0, 12);
+    snap = { at: Date.now(), live: now, past, jobs: planned, v: hash([now, planned]), p: hash(past) };
     return snap;
   }
   // The caller has already checked the login. Request input is only compared with known values, never used as a path.
@@ -219,8 +255,12 @@ function createAgents({ home, bad, sendJson }) {
     handle(req, res, url) {
       if (req.method !== 'GET') throw bad('Read only', 405);
       const s = snapshot();
-      if (url.searchParams.get('v') === s.v) return sendJson(res, 200, { v: s.v, now: Date.now(), same: true });
-      return sendJson(res, 200, { v: s.v, now: Date.now(), agents: s.agents });
+      const out = { v: s.v, p: s.p, now: Date.now(), running: s.live.filter((a) => a.status === 'running').length };
+      if (url.searchParams.get('brief')) return sendJson(res, 200, { ...out, first: (s.live.find((a) => a.status === 'running') || {}).title || '' });
+      // the long finished list is only sent when it changed, which keeps polling light on a phone
+      if (url.searchParams.get('v') !== s.v) { out.live = s.live; out.jobs = s.jobs; }
+      if (url.searchParams.get('p') !== s.p) out.past = s.past;
+      return sendJson(res, 200, out);
     },
   };
 }

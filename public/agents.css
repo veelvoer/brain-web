@@ -37,3 +37,10 @@
 .home-agents:hover { background: var(--raise); }
 .home-agents span { flex: 1; } .home-agents .icon { color: var(--muted); }
 @media (prefers-reduced-motion: reduce) { .ag-running .ag-state i { animation: none; } }
+.ag-busy { --st: var(--accent); }
+.ag-jobs { list-style: none; margin: 0; padding: 4px 16px; border-radius: var(--r-card); background: var(--card); }
+.ag-jobs li { display: flex; align-items: center; gap: 12px; padding: 10px 0; }
+.ag-jobs li + li { border-top: 1px solid var(--line); }
+.ag-jobs .icon { color: var(--muted); } .ag-jobs li > span { min-width: 0; display: grid; gap: 1px; }
+.ag-jobs b { font-weight: 500; overflow-wrap: anywhere; } .ag-jobs small { font-size: var(--fs-2); color: var(--muted); }
+.ag-jobs em { font-style: normal; color: var(--error); }

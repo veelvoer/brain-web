@@ -533,6 +533,10 @@
   const topbar = (inner) => `<header class="topbar"><button class="icon-btn only-narrow" data-act="drawer" aria-label="Open files">${I('menu')}</button>${inner}</header>`;
 
   /* ---------- agents (agents.js) ---------- */
+  function homeAgents() {
+    const el = $('[data-home-agents]');
+    if (el) api('/api/agents?brief=1').then((d) => { el.textContent = d.running ? `${d.running} agent${d.running === 1 ? '' : 's'} working now` : 'Agents: none working now'; }).catch(() => {});
+  }
   function viewAgents() {
     $('#main').innerHTML = topbar('<div class="crumbs"><strong>Agents</strong></div>') + '<div class="scroll"><div class="page wide" id="agents"><p class="muted">Loading…</p></div></div>';
     document.title = 'Agents · Brain';
@@ -576,7 +580,7 @@
       <div class="scroll"><div class="page wide">
         <header class="hero"><div class="hero-row"><div><h1>Your brain</h1><p class="muted">${notes.length} notes in ${areas.length} areas</p></div><a class="jef" href="/robot/" aria-label="Talk to Jef" title="Talk to Jef"><canvas data-jef></canvas></a></div><div class="home-google" data-google></div></header>
         <button class="home-search" data-act="palette">${I('search')}<span>Search all notes…</span><kbd>Ctrl K</kbd></button>
-        ${S.hasAgents ? `<a class="home-agents" href="#/agents">${I('bot')}<span>Agents and their steps</span>${I('chevron-right')}</a>` : ''}
+        ${S.hasAgents ? `<a class="home-agents" href="#/agents">${I('bot')}<span data-home-agents>Agents and their steps</span>${I('chevron-right')}</a>` : ''}
         ${visited.length ? `<section><h2>Continue</h2><div class="hscroll">${visited.map((n) => `<a class="chip-card" data-area="${areaKey(n.p)}" href="${noteHash(n.p)}"><span class="chip-card-t">${esc(titleOf(n.p))}</span><span class="chip-card-s">${esc(prettyPath(dirname(n.p)) || 'Top level')}</span></a>`).join('')}</div></section>` : ''}
         <section><h2>Areas</h2><div class="cards">${areas.map((d) => folderCard(d, { cover: false })).join('')}</div></section>
         ${trips.length ? `<section><h2>Memories</h2><div class="hscroll trips">${trips.map((t) => `<a class="trip" href="${dirHash(t.d.p)}"><span class="cover"><img src="${rawUrl(t.img.p)}" alt="" loading="lazy" decoding="async"></span><span class="trip-t">${esc(basename(t.d.p))}</span></a>`).join('')}</div></section>` : ''}
@@ -584,6 +588,7 @@
       </div></div>`;
     document.title = 'Brain';
     renderGoogle();
+    homeAgents();
     jefButton($('[data-jef]'));
   }
 

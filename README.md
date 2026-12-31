@@ -46,6 +46,11 @@ Only when the optional robot page is set up (`ROBOT_SOCKET`). The phone sends it
 
 The server only passes on the connection data; the video never goes through it. There is no STUN or TURN server, so phone and PC must be on the same network (guest Wi-Fi often blocks this).
 
+## Agents page (optional)
+Set `AGENTS_HOME` to your Hermes folder (for example `/home/you/.hermes`) to get a page with all your AI agents: status, duration, steps, recent activity, chats and scheduled jobs. It is read-only and needs the normal login. Raw transcripts never leave the server: only goals, tool names and short masked summaries do (`agents.js`, tests: `node --test`).
+
+Steps are estimated from what an agent does, unless it writes a plan in `<AGENTS_HOME>/agent-plans/<delegation id>-<task>.json`: `{"goal": "exact task", "steps": [{"title": "Build", "status": "done"}, {"title": "Test", "status": "active"}]}` (or markdown: `# exact task`, then `- [x]`, `- [~]`, `- [ ]` lines).
+
 ## Security
 
 Your password and session secret live only in the environment file, never in this repository. Do not commit `~/.config/brain-web.env`. Use a long password.

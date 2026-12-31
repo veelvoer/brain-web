@@ -62,10 +62,12 @@ test('api: no traversal, no symlinks, plan matched by goal', () => {
   let out; const a = createAgents({ home, bad: (m) => new Error(m), sendJson: (r, s, o) => { out = o; } });
   a.handle({ method: 'GET' }, {}, new URL('http://x/api/agents?v=../../etc/passwd'));
   const s = JSON.stringify(out);
-  assert.equal(out.agents.length, 2);
+  assert.equal(out.live.length, 2);
   assert.ok(!/TOPSECRET|hunter2|passwd/.test(s), s);
-  const x = out.agents.find((y) => y.id === 'deleg_abc-0');
+  const x = out.live.find((y) => y.id === 'deleg_abc-0');
   assert.ok(x.planned); assert.equal(x.done, 1); assert.equal(x.total, 2);
+  a.handle({ method: 'GET' }, {}, new URL(`http://x/api/agents?v=${out.v}&p=${out.p}`));
+  assert.ok(!out.live && !out.past, 'unchanged lists are not sent again');
   assert.throws(() => a.handle({ method: 'POST' }, {}, new URL('http://x/api/agents')));
   fs.rmSync(home, { recursive: true });
 });
