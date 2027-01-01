@@ -5,7 +5,7 @@
 // Out: { ready } | { wake, score } | { stat: { rtf, top, level, lag, lost } } (twice a second, numbers only) | { stem: null | { of, heard } } | { leer, ok, ... } | { error }
 importScripts('kws.js?v=2', 'leer.js?v=1');
 // One clear peak is enough. Somebody who was just not understood says it again: the second time within 5 s less is enough.
-const SURE = 0.9, AGAIN = 0.7, NEAR = 0.5, STRICT = 0.98, MODEL = 'jefke.bin?v=1', ZERO = Math.log(SURE / (1 - SURE));
+const SURE = 0.97, AGAIN = 0.85, NEAR = 0.6, STRICT = 0.99, MODEL = 'jefke.bin?v=1', ZERO = Math.log(SURE / (1 - SURE));
 let kws = null, raw = null, strict = false, rest = 0, skip = 0, n = 0, near = -1e9;   // n: steps of 20 ms
 let me = null, score = null, sure2 = STRICT;   // me: what was learned of your voice
 let spent = 0, heard = 0, top = 0, level = 0, since = 0;
