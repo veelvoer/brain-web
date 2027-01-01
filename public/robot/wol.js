@@ -1,6 +1,6 @@
 'use strict';
-// Turns the PC on by voice from anywhere, through the small ESP32 at home (see wol.js on the server). Pairing: wol.html.
-//   JefWol.wake()    -> { ok, text, result }   result: ok | aan | geen | offline | stil | fout | login | weg | druk. Never rejects; text is Dutch, ready to speak.
+// Turns the PC on by voice. In the Android app the phone itself sends the signal over the Wi-Fi at home (app.js). Otherwise, and from elsewhere, through the small ESP32 at home (see wol.js on the server; pairing: wol.html).
+//   JefWol.wake()    -> { ok, text, result }   result: ok | aan | adres | wifi | geen | offline | stil | fout | login | weg | druk. Never rejects; text is Dutch, ready to speak.
 //   JefWol.status()  -> { ok, text, paired, online }
 //   JefWol.awake(ms) -> true as soon as the PC itself answers (it is on and signed in), false after ms
 //   JefWol.wants(t)  -> true when a spoken sentence asks to turn the PC on
@@ -14,9 +14,11 @@ window.JefWol = (() => {
     fout: 'Het wekkastje kon het signaal niet versturen. Probeer het nog eens.',
     login: 'Je bent niet meer ingelogd. Log opnieuw in op je brain.',
     weg: 'Ik kan de server niet bereiken. Kijk je internet na.',
+    adres: 'Ik ken het adres van je pc nog niet. Tik op Adres invullen.',
+    wifi: 'Je gsm zit niet op je wifi thuis. Daarom kan ik je pc niet wekken.',
     druk: 'Dat is te vaak na elkaar. Wacht een minuutje.',
   };
-  const say = (result) => ({ ok: result === 'ok' || result === 'aan', text: TEXT[result] || TEXT.fout, result });
+  const say = (result) => ({ ok: result === 'ok' || result === 'aan', text: result === 'zelf' ? 'Ik kon het signaal niet versturen. Kijk je wifi na.' : TEXT[result] || TEXT.fout, result });
   async function post(body, ms) {
     const stop = new AbortController(), timer = setTimeout(() => stop.abort(), ms);
     try {
@@ -29,8 +31,10 @@ window.JefWol = (() => {
   const pcOn = () => !!(window.JefNet && JefNet.online);
   async function wake() {
     if (pcOn()) return say('aan');
-    const a = await post({ t: 'wek' }, 26000);
-    return say(a.error || a.uitslag);
+    const own = window.JefNative ? await JefNative.wake() : '';
+    if (own === 'ok') return say('ok');
+    const a = await post({ t: 'wek' }, 26000), r = a.error || a.uitslag;
+    return say(own && r !== 'ok' && r !== 'aan' ? (own === 'fout' ? 'zelf' : own) : r);   // no box either: say what the phone itself is missing
   }
   async function status() {
     const a = await post({ t: 'status' }, 8000);

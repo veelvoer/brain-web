@@ -1,6 +1,6 @@
 'use strict';
 // "Doe de lamp aan": the whole screen becomes a lamp. Recognised here, without the brain; he keeps listening for "hey Jefke".
-// A web page cannot change the brightness of the phone itself, only the colour of its pixels: for full light the phone's own slider must be at maximum (once).
+// A web page cannot change the brightness of the phone itself, only the colour of its pixels: for full light the phone's own slider must be at maximum (once). The Android app can (app.js).
 window.JefLight = (() => {
   const box = document.getElementById('licht'), STORE = 'jef-licht', TOLD = 'jef-licht-uitleg';
   const FILL = /^(?:hey|he|hee|hallo|jef|jeff|jefke|jeffke|zeg|oke|ok|eens|even|nu|maar|alsjeblieft|alstublieft|aub|graag|voor|mij|me|terug|weer|gewoon|de|het|t|een|mijn|m|n|je|jij|gij|ge|kan|kun|kunt|wil|wilt|mag|zou|wat|beetje|iets)$/;
@@ -27,6 +27,7 @@ window.JefLight = (() => {
   function show() {
     const v = Math.pow(level / 100, 1 / 2.2), rgb = warm ? [255, 190, 110] : [255, 255, 255];   // level is light, not pixel value
     box.style.backgroundColor = `rgb(${rgb.map((x) => Math.round(x * v)).join(',')})`; box.hidden = !on;
+    if (window.JefNative) JefNative.light(on);
     face_.hidden = on;   // nothing to draw: all the work goes to the ears
     document.querySelector('meta[name=theme-color]').content = on ? box.style.backgroundColor : '#000000';
     try { if (on) sessionStorage.setItem(STORE, JSON.stringify(clear())); else sessionStorage.removeItem(STORE); } catch (_) {}
@@ -50,7 +51,7 @@ window.JefLight = (() => {
     const m = match(t); if (m === null) { undo(); return false; }
     if (m === did) before = did = null; else { undo(); act(m); }
     say(on ? 'Het licht is aan.' : 'Het licht is uit.');
-    try { if (on && !localStorage.getItem(TOLD)) { localStorage.setItem(TOLD, 'ja'); warn('Niet fel genoeg? Zet de helderheid van je gsm een keer op maximum. Dat kan ik niet zelf.', 9000); } } catch (_) {}
+    try { if (on && !window.JefNative && !localStorage.getItem(TOLD)) { localStorage.setItem(TOLD, 'ja'); warn('Niet fel genoeg? Zet de helderheid van je gsm een keer op maximum. Dat kan ik niet zelf.', 9000); } } catch (_) {}
     return true;
   }
   function boot() { try { const s = JSON.parse(sessionStorage.getItem(STORE)); if (s && s.on) { level = Math.max(1, Math.min(100, +s.level || 100)); warm = !!s.warm; on = true; } } catch (_) {} show(); }

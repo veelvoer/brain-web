@@ -26,7 +26,7 @@ window.JefLink = (() => {
       if (now) return void tell(now.state === 'slot' ? 'Je pc staat al aan. Hij is op slot.' : 'Je pc staat al aan.', ['knipoog']);
       if (!window.JefWol || typeof JefWol.wake !== 'function') return void tell('Dat kan ik nog niet. Het kastje dat je pc aanzet is er nog niet.', ['verlegen']);
       const r = await Promise.race([Promise.resolve(JefWol.wake()).catch(() => null), pause(35000)]);
-      if (!r || !r.ok) { if (r && r.result === 'geen') open(); return void tell((r && r.text) || 'Je pc aanzetten is niet gelukt. Probeer het zo nog eens.', ['verward']); }
+      if (!r || !r.ok) { if (r && (r.result === 'geen' || r.result === 'adres')) open(false, 'wek'); return void tell((r && r.text) || 'Je pc aanzetten is niet gelukt. Probeer het zo nog eens.', ['verward']); }
       if (!JefNet.code) return void tell('Ik heb het weksignaal gestuurd. Ik kan niet zien of je pc opstart, want hij is nog niet gekoppeld.', ['nieuwsgierig']);
       tell('Ik maak je pc wakker. Ik zeg het als hij er is.', ['blij']);
       for (const end = Date.now() + 180000; Date.now() < end;) {
@@ -43,7 +43,7 @@ window.JefLink = (() => {
   const btn = (text, icon, f) => { const b = el('button', text); b.dataset.i = icon; b.onclick = f; return b; };
   const steps = (...t) => { const o = el('ol'); for (const x of t) { const li = el('li'); for (const [i, s] of x.split('`').entries()) li.append(i % 2 ? el('code', s) : s); o.append(li); } return o; };
   const perm = (name) => navigator.permissions.query({ name }).then((p) => p.state, () => 'prompt');
-  const app = () => ['fullscreen', 'standalone', 'minimal-ui'].some((m) => matchMedia(`(display-mode: ${m})`).matches);
+  const app = () => !!window.JefNative || ['fullscreen', 'standalone', 'minimal-ui'].some((m) => matchMedia(`(display-mode: ${m})`).matches);
   let install = null; addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); install = e; if (!$('kpaneel').hidden) look(); }); addEventListener('appinstalled', () => { install = null; if (!$('kpaneel').hidden) look(); });
   const msg = {}; let wolCode = '', rows = null, timer = 0, chosen = null, first = '', wasOk = null;
   const MANUAL = 'jef-gsm-klaar'; let manual = false; try { manual = localStorage.getItem(MANUAL) === 'ja'; } catch (_) {}
@@ -57,7 +57,7 @@ window.JefLink = (() => {
     { id: 'oren', title: 'Microfoon en camera', async look() {
       const [m, c] = [await perm('microphone'), await perm('camera')]; this.b.hidden = m === 'granted' && c === 'granted' || m === 'denied' || c === 'denied'; this.h.hidden = m !== 'denied' && c !== 'denied';
       return m === 'granted' && c === 'granted' ? ['ok', JefSleep.works ? 'Ik hoor en zie je.' : 'Toegestaan, maar ik hoor “hey Jefke” nu niet. Tik op mijn gezicht.'] : this.h.hidden ? ['doe', 'Geef mij één keer toestemming.'] : ['doe', 'Je gsm blokkeert dit.'];
-    }, build(b) { this.b = btn('Toestaan', 'mic', () => navigator.mediaDevices.getUserMedia({ audio: true, video: true }).then((s) => s.getTracks().forEach((t) => t.stop()), () => {}).then(look)); this.h = steps('Tik op het icoontje links van het adres.', 'Kies Rechten en zet Microfoon en Camera aan.', 'Herlaad de pagina.'); b.append(this.b, this.h); } },
+    }, build(b) { this.b = btn('Toestaan', 'mic', () => navigator.mediaDevices.getUserMedia({ audio: true, video: true }).then((s) => s.getTracks().forEach((t) => t.stop()), () => {}).then(look)); this.h = window.JefNative ? btn('Open de machtigingen', 'mic', () => JefNative.settings()) : steps('Tik op het icoontje links van het adres.', 'Kies Rechten en zet Microfoon en Camera aan.', 'Herlaad de pagina.'); b.append(this.b, this.h); } },
     { id: 'pc', title: 'Je pc', async look() {
       const s = JefNet.state; this.f.hidden = !!JefNet.code;
       return !JefNet.code ? ['doe', 'Nog niet gekoppeld.'] : s === 'open' ? ['ok', 'Verbonden. Je pc is open.'] : s === 'slot' ? ['ok', 'Verbonden. Je pc is op slot.'] : s === 'onbekend' ? ['ok', 'Verbonden.'] : s === 'laden' ? ['wacht', 'Ik zoek je pc…'] : s === 'offline' ? ['wacht', 'Gekoppeld, maar je pc staat uit of je bent er nog niet aangemeld.'] : ['wacht', s === 'login' ? 'Log eerst in.' : 'Geen internet op je gsm.'];
@@ -73,22 +73,24 @@ window.JefLink = (() => {
       this.f = el('div', '', 'vak'); this.f.append(steps('Open op je pc een terminal.', 'Typ `jef-nfc koppel` en druk op Enter.', 'Vul hier de code in die je ziet.'), i, btn('Koppel mijn pc', 'link', go)); b.append(this.f);
     } },
     { id: 'wek', title: 'Je pc aanzetten', async look() {
-      const W = window.JefWol; this.k.hidden = this.p.hidden = true; if (!W || !W.status) return ['extra', 'Nog niet beschikbaar.'];
+      const W = window.JefWol; this.k.hidden = this.p.hidden = this.n.hidden = true;
+      if (window.JefNative) { const s = await JefNative.state(); this.n.hidden = false; this.n.textContent = s.adres ? 'Adres wijzigen of testen' : 'Adres invullen'; return !s.adres ? ['doe', 'Vul één keer het netwerkadres van je pc in.'] : s.wifi ? ['ok', 'Je gsm wekt je pc zelf. Zeg: zet mijn pc aan.'] : ['wacht', 'Je gsm zit niet op je wifi thuis.']; }
+      if (!W || !W.status) return ['extra', 'Nog niet beschikbaar.'];
       const s = await W.status(); if (s.paired === null) return ['wacht', s.text];
       if (s.paired && wolCode && !s.code) wolCode = '';
       this.k.hidden = s.paired || !!wolCode; this.p.hidden = !wolCode; this.c.textContent = wolCode;
       return s.paired ? (s.online ? ['ok', 'Het wekkastje staat klaar. Zeg: zet mijn pc aan.'] : ['wacht', s.text]) : ['extra', wolCode ? 'Ik wacht op het kastje…' : 'Hiervoor heb je thuis een klein kastje nodig (een losse ESP32). Dat koppel je één keer.'];
     }, build(b) {
       this.k = btn('Toon koppelcode', 'link', async () => { const a = await JefWol.code(); if (a.error) msg.wek = JefWol.TEXT[a.error] || 'Dat ging mis.'; else { msg.wek = ''; wolCode = a.code; } look(); });
-      this.p = el('div', '', 'vak'); this.c = el('strong', '', 'code'); this.p.append(steps('Steek de losse ESP32 met een usb-kabel in je pc.', 'Open op je pc een terminal in de map jef-pc-alles en typ `bash installeer.sh --kastje`.', 'Steek het kastje daarna in een lader bij je router.', 'Dit is de code die het vraagt:'), this.c); b.append(this.k, this.p);
+      this.p = el('div', '', 'vak'); this.c = el('strong', '', 'code'); this.p.append(steps('Steek de losse ESP32 met een usb-kabel in je pc.', 'Open op je pc een terminal in de map jef-pc-alles en typ `bash installeer.sh --kastje`.', 'Steek het kastje daarna in een lader bij je router.', 'Dit is de code die het vraagt:'), this.c); this.n = btn('', 'power', () => JefNative.address().then(look)); b.append(this.k, this.p, this.n);
     } },
     { id: 'app', title: 'Starten zonder tik', async look() {
       const ok = app(); this.b.hidden = ok || !install; this.h.hidden = ok || !!install;
       return ok ? ['ok', 'Jefke staat als app op je gsm en start vanzelf.'] : ['doe', 'Zet Jefke op je startscherm. Dan start hij vanzelf als je hem opent.'];
     }, build(b) { this.b = btn('Zet op startscherm', 'plus', async () => { const p = install; install = null; await p.prompt(); look(); }); this.h = steps('Tik in Chrome rechtsboven op de drie puntjes.', 'Kies Toevoegen aan startscherm, dan Installeren.', 'Open Jefke voortaan met dat icoon.', 'Zie je alleen “Brain openen”? Verwijder de Brain-app, installeer eerst Jefke en zet Brain er daarna terug op.'); b.append(this.b, this.h); } },
-    { id: 'gsm', title: 'Scherm van je gsm', async look() { this.b.hidden = manual; return manual ? ['ok', 'Ingesteld, volgens jou.'] : ['doe', 'Dit kan alleen jij instellen, één keer.']; },
-      build(b) { this.b = btn('Gedaan', 'check', () => { manual = true; try { localStorage.setItem(MANUAL, 'ja'); } catch (_) {} look(); }); b.append(steps('Veeg van boven naar beneden en zet de helderheid op maximum.', 'Zet Automatische helderheid of Adaptieve helderheid uit.', 'Zet Blauwlichtfilter en Energiebesparing uit.', 'Laat de gsm aan de lader.'), this.b); } },
-    { id: 'lijf', title: 'Bewegende lamp', async look() { this.b.hidden = !navigator.bluetooth || JefBody.connected; return JefBody.connected ? ['ok', 'Verbonden.'] : ['extra', navigator.bluetooth ? 'Alleen als je de robotlamp hebt. Na een herstart vraagt Chrome hier opnieuw een tik.' : 'Deze browser heeft geen Bluetooth.']; },
+    { id: 'gsm', title: 'Scherm van je gsm', async look() { if (window.JefNative) { this.b.hidden = this.s.hidden = true; return ['ok', 'De app houdt het scherm aan en zet het op vol als ik lamp ben.']; } this.b.hidden = manual; return manual ? ['ok', 'Ingesteld, volgens jou.'] : ['doe', 'Dit kan alleen jij instellen, één keer.']; },
+      build(b) { this.b = btn('Gedaan', 'check', () => { manual = true; try { localStorage.setItem(MANUAL, 'ja'); } catch (_) {} look(); }); b.append(this.s = steps('Veeg van boven naar beneden en zet de helderheid op maximum.', 'Zet Automatische helderheid of Adaptieve helderheid uit.', 'Zet Blauwlichtfilter en Energiebesparing uit.', 'Laat de gsm aan de lader.'), this.b); } },
+    { id: 'lijf', title: 'Bewegende lamp', async look() { this.b.hidden = !navigator.bluetooth || JefBody.connected; return JefBody.connected ? ['ok', 'Verbonden.'] : ['extra', navigator.bluetooth ? 'Alleen als je de robotlamp hebt. Na een herstart vraagt Chrome hier opnieuw een tik.' : window.JefNative ? 'De app kan de robotlamp nog niet bewegen. Daarvoor heb je Chrome nodig.' : 'Deze browser heeft geen Bluetooth.']; },
       build(b) { this.b = btn('Verbind', 'lamp', () => JefBody.connect().then(() => { msg.lijf = ''; }, () => { msg.lijf = 'Niet gelukt. Staat de lamp aan?'; }).then(look)); b.append(this.b); } },
   ];
   function build() {
@@ -118,9 +120,9 @@ window.JefLink = (() => {
     const pc = rows.get('pc').s === 'ok'; if (pc && wasOk === false && !$('kpaneel').hidden) { chosen = null; tell('Gelukt, je pc is verbonden.', ['heelblij']); } wasOk = pc;
     paint(); if (!$('kpaneel').hidden) timer = setTimeout(look, 3000);
   }
-  async function open(spoken) {
-    chosen = null; $('kpaneel').hidden = false; await look(); if (!spoken) return;
-    const SAY = { brein: 'Je bent niet ingelogd. Tik op de link om in te loggen.', oren: 'Ik mag je microfoon en camera nog niet gebruiken. Tik op Toestaan.', pc: 'Je pc is nog niet gekoppeld. Typ op je pc: jef-nfc koppel. Vul dan hier de code in.', app: 'Zet mij op je startscherm, dan start ik voortaan vanzelf.', gsm: 'Zet de helderheid van je gsm nog op maximum. Dat kan ik niet zelf.' };
+  async function open(spoken, row = null) {
+    chosen = row; $('kpaneel').hidden = false; await look(); if (!spoken) return;
+    const SAY = { brein: 'Je bent niet ingelogd. Tik op de link om in te loggen.', oren: 'Ik mag je microfoon en camera nog niet gebruiken. Tik op Toestaan.', wek: 'Ik ken het adres van je pc nog niet. Tik op Adres invullen.', pc: 'Je pc is nog niet gekoppeld. Typ op je pc: jef-nfc koppel. Vul dan hier de code in.', app: 'Zet mij op je startscherm, dan start ik voortaan vanzelf.', gsm: 'Zet de helderheid van je gsm nog op maximum. Dat kan ik niet zelf.' };
     tell(first ? SAY[first] : rows.get('pc').s === 'ok' ? 'Alles is verbonden.' : 'Alles is ingesteld, maar ik bereik je pc nu niet.', [first ? 'nieuwsgierig' : 'blij']);
   }
   function close() { clearTimeout(timer); $('kpaneel').hidden = true; wolCode = ''; }
