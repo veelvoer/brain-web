@@ -1,0 +1,12 @@
+html,body{margin:0;min-height:100%;background:#000;color:#dde3e8;font:17px/1.5 system-ui,sans-serif}
+main{box-sizing:border-box;max-width:420px;margin:0 auto;padding:32px 20px;display:flex;flex-direction:column;gap:16px;text-align:center}
+h1{margin:0;font-size:22px}
+p{margin:0}
+#code{display:block;margin:12px 0;font:700 34px ui-monospace,monospace;letter-spacing:2px;user-select:all}
+.klein{font-size:14px;color:#8b949c}
+button{font:inherit;color:#dde3e8;background:#1b1d21;border:1px solid #3a3d44;border-radius:999px;padding:12px 24px;min-height:48px}
+button:active{background:#2a2d33}
+button:disabled{opacity:.5}
+button.stil{background:transparent;color:#8b949c}
+a{color:#ffb48a;padding:10px}
+[hidden]{display:none!important}

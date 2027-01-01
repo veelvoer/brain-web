@@ -378,6 +378,9 @@ function camSignal(b) {
 // Phone and PC lock (robot page): only passes signed messages on, see pclink.js.
 const pcLink = ROBOT_SOCKET ? require('./pclink').createPcLink({ bad, readBody, sendJson, clientIp, stateDir: STATE_DIR }) : null;
 
+// Turning the PC on through a small ESP32 at home (Wake-on-LAN), see wol.js.
+const wol = ROBOT_SOCKET ? require('./wol').createWol({ bad, readBody, sendJson, clientIp, stateDir: STATE_DIR }) : null;
+
 // Read-only page with the owner's AI agents and their step plans (optional), see agents.js.
 const agents = process.env.AGENTS_HOME ? require('./agents').createAgents({ home: process.env.AGENTS_HOME, bad, sendJson }) : null;
 
@@ -495,7 +498,10 @@ async function api(req, res, url) {
   if (route === 'logout' && method === 'POST') return sendJson(res, 200, { ok: true }, { 'Set-Cookie': setCookie('', 0) });
   if (route === 'jef/pc' && method === 'POST' && pcLink) return pcLink.pc(req, res);   // the PC has its own token
   if (route === 'jef/cam' && method === 'POST' && pcLink) return pcLink.cam(req, res);
+  if (route === 'wol/koppel' && method === 'POST' && wol) return wol.pair(req, res);   // the ESP32 has a one-time code, then its own token
+  if (route === 'wol/kastje' && method === 'POST' && wol) return wol.device(req, res);
   if (!isAuthed(req)) throw bad('Not signed in', 401);
+  if (route === 'wol' && method === 'POST') { if (!wol) throw bad('The robot is not set up on this server.', 503); return wol.phone(req, res); }
   if (route === 'jef' && method === 'POST') { if (!pcLink) throw bad('The robot is not set up on this server.', 503); return pcLink.phone(req, res); }
   if (route === 'me') return sendJson(res, 200, { ok: true, agents: !!agents });
   if (route === 'agents') { if (!agents) throw bad('The agents page is not set up on this server.', 503); return agents.handle(req, res, url); }
@@ -735,5 +741,6 @@ server.listen(PORT, HOST, () => console.log(`brain-web listening on ${HOST}:${PO
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => {
   server.close(() => process.exit(0));
   if (pcLink) pcLink.close();
+  if (wol) wol.close();
   setTimeout(() => process.exit(0), 4000).unref();   // open connections must not hold up a restart
 });
