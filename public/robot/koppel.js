@@ -17,7 +17,8 @@ window.JefLink = (() => {
     for (let i = 0; i < 120 && (!(state === 'idle' && !rec) || answerYes || card || pcBusy || JefStem.busy); i++) await pause(250);
     notice(text, moods);
   }
-  async function wakePc() {
+  async function wakePc(more) {   // more: he asked for something else too, which can only happen once the PC is on
+    const ask = more ? ' Wat moet ik daar nog op doen?' : '';
     if (waking) return tell('Ik ben er al mee bezig. Ik zeg het als je pc er is.', ['nieuwsgierig']);
     waking = true;
     try {
@@ -31,7 +32,7 @@ window.JefLink = (() => {
       for (const end = Date.now() + 180000; Date.now() < end;) {
         await pause(2500);
         const a = JefNet.online || await JefNet.ask(); if (!a) continue;
-        return void tell(JefNet.state === 'slot' ? 'Je pc staat aan. Hij is nog op slot.' : 'Je pc staat aan.', ['heelblij']);
+        return void tell((JefNet.state === 'slot' ? 'Je pc staat aan. Hij is nog op slot.' : 'Je pc staat aan.') + ask, ['heelblij']);
       }
       tell('Je pc antwoordt na drie minuten nog niet. Kijk even of hij echt aan is. Zolang je niet bent aangemeld, kan ik hem niet zien.', ['verward']);
     } catch (_) { tell('Je pc aanzetten is niet gelukt. Probeer het zo nog eens.', ['verward']); } finally { waking = false; }
@@ -79,7 +80,7 @@ window.JefLink = (() => {
       return s.paired ? (s.online ? ['ok', 'Het wekkastje staat klaar. Zeg: zet mijn pc aan.'] : ['wacht', s.text]) : ['extra', wolCode ? 'Ik wacht op het kastje…' : 'Hiervoor heb je thuis een klein kastje nodig (een losse ESP32). Dat koppel je één keer.'];
     }, build(b) {
       this.k = btn('Toon koppelcode', 'link', async () => { const a = await JefWol.code(); if (a.error) msg.wek = JefWol.TEXT[a.error] || 'Dat ging mis.'; else { msg.wek = ''; wolCode = a.code; } look(); });
-      this.p = el('div', '', 'vak'); this.c = el('strong', '', 'code'); this.p.append(steps('Steek de losse ESP32 met een usb-kabel in je pc.', 'Pak jef-wekker.zip uit, open daar een terminal en typ `python instellen.py`.', 'Steek het kastje daarna in een lader bij je router.', 'Dit is de code die het vraagt:'), this.c); b.append(this.k, this.p);
+      this.p = el('div', '', 'vak'); this.c = el('strong', '', 'code'); this.p.append(steps('Steek de losse ESP32 met een usb-kabel in je pc.', 'Open op je pc een terminal in de map jef-pc-alles en typ `bash installeer.sh --kastje`.', 'Steek het kastje daarna in een lader bij je router.', 'Dit is de code die het vraagt:'), this.c); b.append(this.k, this.p);
     } },
     { id: 'app', title: 'Starten zonder tik', async look() {
       const ok = app(); this.b.hidden = ok || !install; this.h.hidden = ok || !!install;

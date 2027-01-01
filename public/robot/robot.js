@@ -270,7 +270,9 @@ async function got(heard, sure = 1) {
   asked = -1e9; follow = false;
   if (JefSleep.hear(heard)) return;
   if (!answerYes && !card && !pcBusy && JefStem.hear(heard)) return;
-  if (!answerYes && !card && local(heard)) { chat = false; return pcBusy ? void setTimeout(listen, 400) : rest(); }
+  const own = !answerYes && !card && local(heard);
+  if (typeof own === 'string') heard = own;
+  else if (own) { chat = false; return pcBusy ? void setTimeout(listen, 400) : rest(); }
   if (card) { if (wantsStop(heard)) return cardStop('Oké, ik stop ermee.', ['neutraal'], true); return void setTimeout(listen, 400); }   // busy with a card: only stop counts
   if (answerYes) { const v = answerYes.hears(heard); answerYes(v); if (v !== null) return void setTimeout(listen, 400); }
   else if (pcBusy && !cmdStop) { if (wantsStop(heard) || plainNo(heard)) { cmdStop = true; JefUnlock.cancel(); } return void setTimeout(listen, 400); }
@@ -281,9 +283,17 @@ async function got(heard, sure = 1) {
   if (mine === turn && state === 'idle') { chain = replied ? chain + 1 : 0; chat = true; ask(heard); }
 }
 // What this page does by itself, without the brain: the lamp, the connect screen, turning the PC on. Also two at once: "doe de lamp aan en zet mijn pc aan".
+const ORDER = /^(?:doe|zet|maak|open|start|speel|stop|pauzeer|sluit|vergrendel|ontgrendel|vertel|zeg|lees|zing|zoek|toon|laat|ga|geef|hoe|wat|wie|waar|wanneer|welke) \S/i;
 function local(t) {
   const parts = t.split(/\s+en(?: dan)?\s+/i), mine = (p) => JefLight.match(p) !== null || !!JefLink.match(p);
-  if (!parts.every(mine)) { JefLight.undo(); return false; }
+  if (!parts.every(mine)) {
+    // "doe de lamp uit en vergrendel mijn pc": the lamp here, the rest (-> text) goes on as if he only said that. Only when the rest is clearly a request of its own.
+    const rest = parts.filter((p) => !mine(p)), own = parts.filter(mine), wake = own.some((p) => JefLight.match(p) === null && JefLink.match(p) === 'pc');
+    if (!own.length || !rest.every((p) => JefFast.match(p) || ORDER.test(p))) { JefLight.undo(); return false; }
+    for (const p of own) if (JefLight.match(p) !== null) JefLight.hear(p); else if (JefLink.match(p) !== 'pc') JefLink.hear(p);
+    if (wake && !JefNet.online) { JefLink.wakePc(true); return true; }   // the rest has to wait for the PC; he asks for it again then
+    return rest.join(' en ');
+  }
   for (const p of parts) JefLight.hear(p) || JefLink.hear(p);
   return true;
 }
