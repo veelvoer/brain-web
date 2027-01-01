@@ -4,18 +4,23 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#000000">
 <title>Jefke</title>
-<link rel="stylesheet" href="robot.css?v=17">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.webmanifest?v=1">
+<link rel="icon" href="app-192.png">
+<link rel="stylesheet" href="robot.css?v=18">
 <link rel="stylesheet" href="vision.css?v=2">
 <canvas id="c" aria-label="Gezicht van Jef"></canvas>
+<div id="licht" hidden></div>
 <p id="txt" role="status"></p>
 <div id="let" role="alert" hidden></div>
 <div id="camaan" role="status" hidden>● Camera naar pc</div>
 <div id="menu" hidden>
+  <button id="lichtknop" data-i="lightbulb">Licht aan</button>
+  <button id="verbind" data-i="link">Verbinden</button>
   <button id="cam" data-i="webcam" hidden role="switch" aria-checked="false">Webcam naar pc: uit</button>
   <button id="gezicht" data-i="scan-face" hidden>Gezicht ontgrendelen</button>
   <button id="nfc" data-i="credit-card" hidden>Pc &amp; kaarten</button>
   <button id="pc" data-i="monitor" hidden></button>
-  <button id="lamp" data-i="lamp" hidden>Verbind mijn lamp</button>
   <button id="stem" data-i="mic">Leer mijn stem</button>
   <button id="stemweg" data-i="trash-2" hidden>Vergeet mijn stem</button>
   <button id="meten" data-i="activity">Meten</button>
@@ -55,6 +60,12 @@
   <button id="nweg" data-i="trash-2" hidden>Vergeet pc en kaarten</button>
   <button id="ndicht" data-i="x">Sluit</button>
 </div>
+<div id="kpaneel" role="dialog" aria-label="Verbinden" hidden>
+  <h2>Verbinden</h2>
+  <p id="kkop" role="status">Even kijken…</p>
+  <ul id="klijst"></ul>
+  <button id="kdicht" data-i="x">Sluit</button>
+</div>
 <div id="cmd" role="dialog" aria-label="Commando voor je pc" hidden>
   <p id="cmdw"></p>
   <pre id="cmdt"></pre>
@@ -67,7 +78,7 @@
   <button id="go" aria-label="Start Jefke">Tik om te starten</button>
 </div>
 <script src="pico.js?v=1"></script>
-<script src="face.js?v=3"></script>
+<script src="face.js?v=4"></script>
 <script src="motion.js?v=4"></script>
 <script src="webcam.js?v=4"></script>
 <script src="net.js?v=5"></script>
@@ -76,7 +87,11 @@
 <script src="nfc.js?v=7"></script>
 <script src="vision.js?v=2"></script>
 <script src="fast.js?v=1"></script>
-<script src="sleep.js?v=7"></script>
+<script src="sleep.js?v=8"></script>
 <script src="stem.js?v=1"></script>
-<script src="robot.js?v=25"></script>
+<script src="wol.js?v=1"></script>
+<script src="light.js?v=1"></script>
+<script src="koppel.js?v=1"></script>
+<script src="robot.js?v=26"></script>
+<script src="auto.js?v=1"></script>
 </html>

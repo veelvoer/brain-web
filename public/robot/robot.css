@@ -75,12 +75,42 @@ button[data-i]::before { content: ''; flex: none; width: 18px; height: 18px; bac
 [data-i="plus"] { --i: url(icons/plus.svg); }
 [data-i="link"] { --i: url(icons/link.svg); }
 [data-i="square"] { --i: url(icons/square.svg); }
+[data-i="lightbulb"] { --i: url(icons/lightbulb.svg); }
+[data-i="check"] { --i: url(icons/check.svg); }
 [data-i="power"] { --i: url(icons/power.svg); }
 [data-i="nfc"] { --i: url(icons/nfc.svg); }
 [data-i="lock"] { --i: url(icons/lock.svg); }
 #pc[data-s="open"] { --i: url(icons/lock-open.svg); }
 #pc[data-s="slot"] { --i: url(icons/lock.svg); }
-#menu { position: fixed; z-index: 5; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; flex-direction: column; gap: 4px; width: max-content; max-width: calc(100% - 32px); padding: 6px; background: #111316; border: 1px solid #3a3d44; border-radius: 20px; }
+#menu { position: fixed; z-index: 5; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; flex-direction: column; gap: 4px; width: max-content; max-width: calc(100% - 32px); max-height: calc(100% - 40px); box-sizing: border-box; overflow: auto; padding: 6px; background: #111316; border: 1px solid #3a3d44; border-radius: 20px; }
 #menu[hidden] { display: none; }
 #menu button { justify-content: flex-start; font-size: 15px; padding: 8px 16px; text-align: left; background: transparent; border-color: transparent; border-radius: 14px; }
 #menu #cam.on { background: #7a1616; border-color: #ff5a4a; }
+
+/* The screen as a lamp: under everything else, taps go through to his face */
+#licht { position: fixed; inset: 0; background: #fff; pointer-events: none; }
+#licht[hidden] { display: none; }
+#licht.hoort::after { content: ''; position: absolute; left: 50%; bottom: 24px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: #12a150; }
+/* Connecting */
+#kpaneel { position: fixed; z-index: 6; inset: 0; box-sizing: border-box; overflow: auto; padding: calc(20px + env(safe-area-inset-top)) 16px calc(20px + env(safe-area-inset-bottom)); background: #000; }
+#kpaneel[hidden], #kpaneel [hidden] { display: none !important; }
+#kpaneel > * { max-width: 480px; margin-left: auto; margin-right: auto; }
+#kpaneel h2 { margin-top: 0; margin-bottom: 4px; font-size: 24px; }
+#kkop { margin-top: 0; margin-bottom: 12px; color: #aab2b9; }
+#klijst { list-style: none; padding: 0; margin-top: 0; margin-bottom: 16px; }
+#klijst > li { border-top: 1px solid #2a2d33; }
+#klijst .kop { display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 14px 0; text-align: left; background: none; border: 0; border-radius: 0; opacity: 1; }
+#klijst .kop span { display: block; font-size: 15px; line-height: 1.4; color: #aab2b9; }
+#klijst .kop b { display: block; font-size: 17px; color: #dde3e8; }
+#klijst .kop i { flex: none; box-sizing: border-box; width: 14px; height: 14px; margin-top: 5px; border-radius: 50%; border: 2px solid #6b737b; }
+#klijst [data-s="ok"] .kop i { background: #4cd07d; border-color: #4cd07d; }
+#klijst [data-s="doe"] .kop i { background: #ffb48a; border-color: #ffb48a; }
+#klijst .vak { display: flex; flex-direction: column; gap: 12px; }
+#klijst > li > .vak { padding: 0 0 18px 26px; }
+#klijst ol { margin: 0; padding-left: 20px; line-height: 1.5; }
+#klijst code { padding: 2px 6px; border-radius: 6px; background: #1b1d21; color: #ffb48a; font: 15px ui-monospace, monospace; }
+#klijst a { padding: 12px 0; color: #ffb48a; }
+#klijst input { box-sizing: border-box; width: 100%; padding: 14px 8px; font: 18px ui-monospace, monospace; text-align: center; text-transform: uppercase; color: #dde3e8; background: #000; border: 1px solid #6b737b; border-radius: 12px; }
+#klijst .code { font: 700 26px ui-monospace, monospace; letter-spacing: 2px; user-select: all; }
+#klijst .melding { margin: 0; color: #ffb48a; }
+#kdicht { display: flex; width: 100%; }

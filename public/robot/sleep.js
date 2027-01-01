@@ -26,7 +26,9 @@ window.JefSleep = (() => {
     if (e.node) { if (e.node.port) e.node.port.postMessage({ stop: true }); else e.node.onaudioprocess = null; e.node.disconnect(); e.src.disconnect(); }
     if (e.stream) e.stream.getTracks().forEach((t) => t.stop());
   }
-  function giveUp(why) { console.warn('wekwoord:', why); info.why = why; dead = true; micClose(); if (worker) worker.terminate(); worker = null; if (on) say(text()); warn('Ik hoor \u201chey Jefke\u201d niet op deze gsm. Tik op mijn gezicht.'); }
+  let wait = 30000, told = false;   // he tries again by himself, less and less often
+  function giveUp(why) { console.warn('wekwoord:', why); info.why = why; dead = true; micClose(); if (worker) worker.terminate(); worker = null; if (on) say(text()); if (!told) warn('Ik hoor \u201chey Jefke\u201d nu niet. Tik op mijn gezicht.'); told = true;
+    setTimeout(() => { dead = ready = false; start(); }, wait); wait = Math.min(wait * 2, 1800000); }
   function start() {
     if (worker || dead) return;
     if (!window.Worker || (VOSK && !window.WebAssembly) || !navigator.mediaDevices) { dead = true; return; }
@@ -127,6 +129,7 @@ window.JefSleep = (() => {
   }
   function hear(t) {
     if (!wants(t)) return false;
+    JefLight.act('uit');   // good night
     if (card) cardStop('', null, true);
     cmdStop = true; JefUnlock.cancel(); if (answerYes) answerYes(false);
     going = setTimeout(down, 8000); keep();   // whatever happens to the voice, he goes to sleep
@@ -136,7 +139,7 @@ window.JefSleep = (() => {
   function wake() {
     if (!on) return false;
     on = false; keep(); micClose(); shown = ''; paused = false; say('');
-    if (!running) $('go').onclick(); else called();
+    if (!running) begin(); else called();
     return true;
   }
   function face(f) { f.look = null; f.talk = 0; if (f.name !== 'slaap') { f.set('slaperig'); f.name = 'slaap'; f.goal = { ...f.goal, eh: 0.05, lid: 0, tilt: 0 }; } }

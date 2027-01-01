@@ -103,6 +103,7 @@ window.JefFace = (() => {
         const k = Math.min(1, dt * 8), was = still; let far = 0;
         for (const n in f.cur) { let to = f.goal[n]; if (f.look && (n === 'lx' || n === 'ly')) to = f.look[n] + f.goal[n] * 0.4; far = Math.max(far, Math.abs(to - f.cur[n])); f.cur[n] += (to - f.cur[n]) * k; }
         if (opts.tick) opts.tick(f, t);
+        if (f.hidden) { still = false; return next(); }   // covered: nothing to draw
         const same = f.ink === ink; ink = f.ink;
         const c = f.cur; still = !!opts.eco && same && far < 0.02 && !blink && f.talk < 0.02 && !(c.heart > 0.5 || c.tear > 0.2 || c.sweat > 0.3 || c.wv > 0.3 || c.ques > 0.5 || c.zzz > 0.5);
         if (still && was) return next();   // the same picture as before
