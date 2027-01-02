@@ -230,6 +230,7 @@
             <a class="nav-item" href="#/graph" data-nav="graph">${I('network')}<span>Graph</span></a>
             <a class="nav-item" href="#/connect" data-nav="connect">${I('plug')}<span>AI access</span></a>
             ${S.hasAgents ? `<a class="nav-item" href="#/agents" data-nav="agents">${I('bot')}<span>Agents</span></a>` : ''}
+            ${S.hasFamily ? `<a class="nav-item" href="#/stamboom" data-nav="family">${I('users')}<span>Stamboom</span></a>` : ''}
           </div>
         </aside>
         <main class="main" id="main"></main>
@@ -490,6 +491,7 @@
       case 'review': return { name: 'review', id: rest };
       case 'connect': return { name: 'connect' };
       case 'agents': return { name: 'agents' };
+      case 'stamboom': return { name: 'family' };
       case 'new': return { name: 'new', q: rest };
       case 'search': return { name: 'search', q: rest };
       default: return { name: 'home' };
@@ -509,6 +511,7 @@
     if (token !== routeToken) return;
     if (S.graph && r.name !== 'graph') { saveGraphView(); S.graph.destroy(); S.graph = null; }
     if (S.agentsView) { S.agentsView.destroy(); S.agentsView = null; }
+    if (S.familyView) { S.familyView.destroy(); S.familyView = null; }
     S.route = r;
     S.prevHash = location.hash || '#/';
     closeOverlays();
@@ -521,6 +524,7 @@
     else if (r.name === 'review') viewReview(r.id);
     else if (r.name === 'connect') viewConnect();
     else if (r.name === 'agents') viewAgents();
+    else if (r.name === 'family') viewFamily();
     else await openNote(r.path, r);
     renderTree();
     revealActiveRow();
@@ -541,6 +545,13 @@
     $('#main').innerHTML = topbar('<div class="crumbs"><strong>Agents</strong></div>') + '<div class="scroll"><div class="page wide" id="agents"><p class="muted">Loading…</p></div></div>';
     document.title = 'Agents · Brain';
     S.agentsView = AgentsView.mount($('#agents'), { api });
+  }
+
+  /* ---------- family tree (family.js) ---------- */
+  function viewFamily() {
+    $('#main').innerHTML = topbar('<div class="crumbs"><strong>Stamboom</strong></div>') + '<div class="scroll"><div class="page wide" id="family"><p class="muted">Laden…</p></div></div>';
+    document.title = 'Stamboom · Brain';
+    S.familyView = FamilyView.mount($('#family'), { api });
   }
 
   /* ---------- home ---------- */
@@ -1791,7 +1802,7 @@
 
   async function boot() {
     applyTheme();
-    try { S.hasAgents = !!(await api('/api/me')).agents; } catch (e) { if (e.status === 401) return; $('#app').innerHTML = `<div class="login"><div class="login-card"><h1>Can’t reach the server</h1><p class="muted">${esc(e.message)}</p><button class="btn primary wide" id="retry">Try again</button></div></div>`; $('#retry').onclick = () => location.reload(); window.addEventListener('online', () => location.reload(), { once: true }); return; }
+    try { const me = await api('/api/me'); S.hasAgents = !!me.agents; S.hasFamily = !!me.family; } catch (e) { if (e.status === 401) return; $('#app').innerHTML = `<div class="login"><div class="login-card"><h1>Can’t reach the server</h1><p class="muted">${esc(e.message)}</p><button class="btn primary wide" id="retry">Try again</button></div></div>`; $('#retry').onclick = () => location.reload(); window.addEventListener('online', () => location.reload(), { once: true }); return; }
     buildShell();
     applyTheme();
     refreshGoogle();

@@ -1,0 +1,18 @@
+{
+  "_comment": "Example for the Stamboom (family tree) page. Copy to a private path outside the repo and set FAMILY_FILE to it. Notes and photos are paths inside the vault. Positions: x = generation column (0 left), y = row (half rows allowed). Link types: partner (together), former (divorced), child (a = parent, b = child), step (a = step-parent, b = child).",
+  "people": [
+    { "id": "ann", "name": "Ann", "label": "Oma", "note": "People/Ann.md", "x": 0, "y": 0 },
+    { "id": "ben", "name": "Ben", "label": "Opa", "note": "People/Ben.md", "x": 0, "y": 1 },
+    { "id": "dana", "name": "Dana", "label": "Stiefmama", "note": "People/Dana.md", "photo": "People/Photos/Dana.jpg", "x": 0, "y": 2 },
+    { "id": "carl", "name": "Carl", "label": "Papa", "note": "People/Carl.md", "x": 1, "y": 0.5 },
+    { "id": "eli", "name": "Eli", "label": "Ik", "note": "People/Eli.md", "x": 2, "y": 0.5, "self": true }
+  ],
+  "links": [
+    { "type": "former", "a": "ann", "b": "ben" },
+    { "type": "partner", "a": "ben", "b": "dana" },
+    { "type": "child", "a": "ann", "b": "carl" },
+    { "type": "child", "a": "ben", "b": "carl" },
+    { "type": "step", "a": "dana", "b": "carl" },
+    { "type": "child", "a": "carl", "b": "eli" }
+  ]
+}

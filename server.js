@@ -384,6 +384,34 @@ const wol = ROBOT_SOCKET ? require('./wol').createWol({ bad, readBody, sendJson,
 // Read-only page with the owner's AI agents and their step plans (optional), see agents.js.
 const agents = process.env.AGENTS_HOME ? require('./agents').createAgents({ home: process.env.AGENTS_HOME, bad, sendJson }) : null;
 
+// Family tree (opt-in). The relations are private: they live in FAMILY_FILE (outside the repo), see deploy/family.example.json.
+const FAMILY_FILE = process.env.FAMILY_FILE || '';
+const FAMILY_KINDS = new Set(['partner', 'former', 'child', 'step']);
+async function familyTree() {
+  let data;
+  try { data = JSON.parse(await fsp.readFile(FAMILY_FILE, 'utf8')); } catch { throw bad('The family file could not be read.', 500); }
+  const inVault = async (p) => {   // the path if it is a file inside the vault, else null
+    if (typeof p !== 'string' || !p) return null;
+    try { const r = rel(p); const st = await fsp.stat(await guard(r)).catch(() => null); return st && st.isFile() ? r : null; } catch { return null; }
+  };
+  const people = [], ids = new Set();
+  for (const p of (Array.isArray(data.people) ? data.people : []).slice(0, 60)) {
+    const id = String((p && p.id) || '');
+    if (!/^[a-z0-9-]{1,40}$/.test(id) || ids.has(id)) continue;
+    ids.add(id);
+    const x = Number(p.x), y = Number(p.y);
+    people.push({
+      id, name: String(p.name || id).slice(0, 60), label: String(p.label || '').slice(0, 60),
+      x: Number.isFinite(x) ? x : 0, y: Number.isFinite(y) ? y : 0, self: p.self === true,
+      note: await inVault(p.note), photo: await inVault(p.photo),
+    });
+  }
+  const links = (Array.isArray(data.links) ? data.links : [])
+    .filter((l) => l && FAMILY_KINDS.has(l.type) && ids.has(l.a) && ids.has(l.b) && l.a !== l.b)
+    .slice(0, 200).map((l) => ({ type: l.type, a: l.a, b: l.b }));
+  return { people, links };
+}
+
 function readBody(req, max = MAX_BODY) {
   return new Promise((resolve, reject) => {
     let size = 0; const chunks = [];
@@ -503,8 +531,9 @@ async function api(req, res, url) {
   if (!isAuthed(req)) throw bad('Not signed in', 401);
   if (route === 'wol' && method === 'POST') { if (!wol) throw bad('The robot is not set up on this server.', 503); return wol.phone(req, res); }
   if (route === 'jef' && method === 'POST') { if (!pcLink) throw bad('The robot is not set up on this server.', 503); return pcLink.phone(req, res); }
-  if (route === 'me') return sendJson(res, 200, { ok: true, agents: !!agents });
+  if (route === 'me') return sendJson(res, 200, { ok: true, agents: !!agents, family: !!FAMILY_FILE });
   if (route === 'agents') { if (!agents) throw bad('The agents page is not set up on this server.', 503); return agents.handle(req, res, url); }
+  if (route === 'family' && method === 'GET') { if (!FAMILY_FILE) throw bad('The family tree is not set up on this server.', 503); return sendJson(res, 200, await familyTree()); }
   if (route === 'robot' && method === 'POST') {
     if (!ROBOT_SOCKET) throw bad('The robot is not set up on this server.', 503);
     const got = await askRobot(await readBody(req, 420000), res).catch(() => { throw bad('The robot brain is not running.', 502); });
