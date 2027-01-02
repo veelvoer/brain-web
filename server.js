@@ -540,7 +540,7 @@ async function api(req, res, url) {
   if (!isAuthed(req)) throw bad('Not signed in', 401);
   if (route === 'wol' && method === 'POST') { if (!wol) throw bad('The robot is not set up on this server.', 503); return wol.phone(req, res); }
   if (route === 'jef' && method === 'POST') { if (!pcLink) throw bad('The robot is not set up on this server.', 503); return pcLink.phone(req, res); }
-  if (route === 'me') return sendJson(res, 200, { ok: true, agents: !!agents, family: !!FAMILY_FILE });
+  if (route === 'me') return sendJson(res, 200, { ok: true, agents: !!agents, family: !!FAMILY_FILE, app: !!APK_FILE });
   if (route === 'agents') { if (!agents) throw bad('The agents page is not set up on this server.', 503); return agents.handle(req, res, url); }
   if (route === 'family' && method === 'GET') { if (!FAMILY_FILE) throw bad('The family tree is not set up on this server.', 503); return sendJson(res, 200, await familyTree()); }
   if (route === 'robot' && method === 'POST') {

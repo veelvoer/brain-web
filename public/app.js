@@ -592,6 +592,7 @@
         <header class="hero"><div class="hero-row"><div><h1>Your brain</h1><p class="muted">${notes.length} notes in ${areas.length} areas</p></div><a class="jef" href="/robot/" aria-label="Talk to Jef" title="Talk to Jef"><canvas data-jef></canvas></a></div><div class="home-google" data-google></div></header>
         <button class="home-search" data-act="palette">${I('search')}<span>Search all notes…</span><kbd>Ctrl K</kbd></button>
         ${S.hasAgents ? `<a class="home-agents" href="#/agents">${I('bot')}<span data-home-agents>Agents and their steps</span>${I('chevron-right')}</a>` : ''}
+        ${S.hasApp ? `<a class="home-agents" href="/app/Jefke.apk?v=1.1" download="Jefke.apk">${I('download')}<span>Download the Jef app</span>${I('chevron-right')}</a>` : ''}
         ${visited.length ? `<section><h2>Continue</h2><div class="hscroll">${visited.map((n) => `<a class="chip-card" data-area="${areaKey(n.p)}" href="${noteHash(n.p)}"><span class="chip-card-t">${esc(titleOf(n.p))}</span><span class="chip-card-s">${esc(prettyPath(dirname(n.p)) || 'Top level')}</span></a>`).join('')}</div></section>` : ''}
         <section><h2>Areas</h2><div class="cards">${areas.map((d) => folderCard(d, { cover: false })).join('')}</div></section>
         ${trips.length ? `<section><h2>Memories</h2><div class="hscroll trips">${trips.map((t) => `<a class="trip" href="${dirHash(t.d.p)}"><span class="cover"><img src="${rawUrl(t.img.p)}" alt="" loading="lazy" decoding="async"></span><span class="trip-t">${esc(basename(t.d.p))}</span></a>`).join('')}</div></section>` : ''}
@@ -1802,7 +1803,7 @@
 
   async function boot() {
     applyTheme();
-    try { const me = await api('/api/me'); S.hasAgents = !!me.agents; S.hasFamily = !!me.family; } catch (e) { if (e.status === 401) return; $('#app').innerHTML = `<div class="login"><div class="login-card"><h1>Can’t reach the server</h1><p class="muted">${esc(e.message)}</p><button class="btn primary wide" id="retry">Try again</button></div></div>`; $('#retry').onclick = () => location.reload(); window.addEventListener('online', () => location.reload(), { once: true }); return; }
+    try { const me = await api('/api/me'); S.hasAgents = !!me.agents; S.hasFamily = !!me.family; S.hasApp = !!me.app; } catch (e) { if (e.status === 401) return; $('#app').innerHTML = `<div class="login"><div class="login-card"><h1>Can’t reach the server</h1><p class="muted">${esc(e.message)}</p><button class="btn primary wide" id="retry">Try again</button></div></div>`; $('#retry').onclick = () => location.reload(); window.addEventListener('online', () => location.reload(), { once: true }); return; }
     buildShell();
     applyTheme();
     refreshGoogle();
