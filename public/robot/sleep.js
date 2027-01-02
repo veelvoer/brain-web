@@ -19,6 +19,9 @@ window.JefSleep = (() => {
   // Never open together with the speech recognition of the browser.
   const VOSK = new URLSearchParams(location.search).get('wake') === 'vosk';
   let worker = null, ready = false, ctx = null, tap = null, ear = null, dead = false, again = 0, tapFirst = false, direct = !VOSK && !!window.MediaStreamTrackProcessor;   // direct: microphone straight to the worker; dead: it does not work on this phone (until the next reload)
+  // Settings (localStorage, set on the settings screen): sensitivity 0..100 (50 = tested), wake word on/off.
+  const sensitivity = () => { try { const v = +localStorage.getItem('jef-gevoelig'); return Number.isFinite(v) && localStorage.getItem('jef-gevoelig') !== null ? v : 50; } catch (_) { return 50; } };
+  const wakeOn = () => { try { return localStorage.getItem('jef-wekwoord') !== 'uit'; } catch (_) { return true; } };
   const live = () => !!(ear && ear.live);
   const text = () => (live() ? EAR : TAP), hint = () => (live() ? 'Zeg \u201chey Jefke\u201d.' : 'Tik om met me te praten.');
   function micClose() {
@@ -32,7 +35,7 @@ window.JefSleep = (() => {
   function start() {
     if (worker || dead) return;
     if (!window.Worker || (VOSK && !window.WebAssembly) || !navigator.mediaDevices) { dead = true; return; }
-    worker = new Worker(VOSK ? 'wekwoord/wake-worker.js?v=3' : 'wekwoord/jefke-worker.js?v=4');
+    worker = new Worker(VOSK ? 'wekwoord/wake-worker.js?v=3' : 'wekwoord/jefke-worker.js?v=5'); worker.postMessage({ sens: sensitivity() });
     worker.onerror = (x) => giveUp(x.message);
     worker.onmessage = ({ data }) => {
       if (data.ready) ready = true;
@@ -54,7 +57,7 @@ window.JefSleep = (() => {
     return state === 'idle' && !wanted() ? 'stil' : '';
   }
   function tune() {
-    const m = mode(); if (m) start();
+    const m = wakeOn() ? mode() : ''; if (m) start();
     if (ear && ear.mode !== m) micClose();
     if (m && !ear && ready && !tapFirst && performance.now() > again) {
       const e = ear = { mode: m, live: false };
@@ -68,7 +71,7 @@ window.JefSleep = (() => {
   async function open(e) {
     const p = await navigator.permissions.query({ name: 'microphone' });
     if (p.state !== 'granted') throw new Error('geen toestemming');
-    const s = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: e.mode === 'praat', noiseSuppression: true, autoGainControl: true } });
+    const s = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: e.mode === 'praat', noiseSuppression: false, autoGainControl: false } });
     if (ear !== e) return s.getTracks().forEach((t) => t.stop());
     e.stream = s; const track = s.getAudioTracks()[0];
     track.addEventListener('ended', () => { if (ear === e) { micClose(); again = performance.now() + 3000; } });
@@ -95,6 +98,9 @@ window.JefSleep = (() => {
     e.src.connect(e.node); e.node.connect(ctx.destination);   // its output stays silent
     e.live = true; if (on) say(text());
   }
+
+  // the settings screen changed something: take it over at once
+  addEventListener('jef-instellingen', () => { if (worker) worker.postMessage({ sens: sensitivity() }); if (wakeOn()) { if (ready || !worker) start(); } else micClose(); tune(); });
 
   // ---------- measuring screen, from the menu; hold the face for the menu ----------
   const info = { rtf: 0, top: 0, best: 0, level: 0, lag: 0, lost: 0, last: 0, at: 0, count: 0, why: '', open: 0 };
@@ -148,3 +154,4 @@ window.JefSleep = (() => {
   function boot() { if (on) { $('start').hidden = true; say(text()); } }   // his sleeping face says enough
   return { measure, send(m) { if (worker) worker.postMessage(m); }, get works() { return !VOSK && !dead && ready; }, opened(ms) { info.open = ms; draw(); }, hear, wants, wake, face, note, boot, stay, hint, micClose, get on() { return on; }, get listening() { return live(); }, get ear() { return ear && ear.live ? ear.mode : ''; } };
 })();
+

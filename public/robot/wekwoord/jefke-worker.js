@@ -5,7 +5,11 @@
 // Out: { ready } | { wake, score } | { stat: { rtf, top, level, lag, lost } } (twice a second, numbers only) | { stem: null | { of, heard } } | { leer, ok, ... } | { error }
 importScripts('kws.js?v=2', 'leer.js?v=1');
 // One clear peak is enough. Somebody who was just not understood says it again: the second time within 5 s less is enough.
-const SURE = 0.97, AGAIN = 0.85, NEAR = 0.6, STRICT = 0.99, MODEL = 'jefke.bin?v=1', ZERO = Math.log(SURE / (1 - SURE));
+// Only a clear second peak counts: a lower second try fired on sustained whistles and music (a tone sweep peaked at 0.6 then 0.88 in the tests).
+// Sensitivity (page slider, 0..100, 50 = the tested default): moves SURE between 0.99 and 0.95; the second try and the near mark follow it.
+let SURE = 0.97, AGAIN = 0.93, NEAR = 0.8, STRICT = 0.99, ZERO = Math.log(SURE / (1 - SURE));
+const MODEL = 'jefke.bin?v=1';
+function sens(v) { const x = Math.min(1, Math.max(0, v)); SURE = 0.99 - 0.04 * x; AGAIN = SURE - 0.04; NEAR = SURE - 0.17; ZERO = Math.log(SURE / (1 - SURE)); sure2 = me ? prob(me.p.strict - me.p.limit + ZERO) : STRICT; }
 let kws = null, raw = null, strict = false, rest = 0, skip = 0, n = 0, near = -1e9;   // n: steps of 20 ms
 let me = null, score = null, sure2 = STRICT;   // me: what was learned of your voice
 let spent = 0, heard = 0, top = 0, level = 0, since = 0;
@@ -98,6 +102,7 @@ async function command(c) {
   }
 }
 onmessage = ({ data }) => {
+  if (data.sens !== undefined) sens(+data.sens / 100);   // from the settings page: 0..100
   if (data.fresh) { if (kws) kws.reset(); strict = !!data.strict; rest = 0; skip = 10; since = 0; spent = heard = top = level = 0; loud.length = 0; }   // near stays: the microphone may close between two tries
   if (data.stream) listen(data.stream).catch((e) => postMessage({ mic: String((e && e.message) || e) }));
   if (data.port) data.port.onmessage = (e) => sound(e.data);

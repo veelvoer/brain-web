@@ -114,3 +114,20 @@ button[data-i]::before { content: ''; flex: none; width: 18px; height: 18px; bac
 #klijst .code { font: 700 26px ui-monospace, monospace; letter-spacing: 2px; user-select: all; }
 #klijst .melding { margin: 0; color: #ffb48a; }
 #kdicht { display: flex; width: 100%; }
+
+/* Instellingen (instel.js) */
+#instel { position: fixed; left: 50%; bottom: 0; transform: translateX(-50%); z-index: 7; box-sizing: border-box; width: min(100%, 420px); max-height: 78%; overflow: auto; padding: 16px 20px calc(16px + env(safe-area-inset-bottom)); background: #111; border-radius: 16px 16px 0 0; display: flex; flex-direction: column; gap: 12px; }
+#instel[hidden] { display: none; }
+#instel .kop { display: flex; align-items: center; justify-content: space-between; }
+#instel h2 { margin: 0; font-size: 18px; }
+#instel .irij { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 15px; }
+#instel .irij span { flex: 1 1 100%; }
+#instel .irij input[type=range] { flex: 1 1 200px; }
+#instel .waarde { min-width: 56px; text-align: right; color: #8b949c; font-size: 13px; }
+#instel .schakel { min-width: 90px; }
+#instel .klein { font-size: 13px; color: #8b949c; margin: -6px 0 0; }
+#instel .ico { vertical-align: middle; margin-right: 6px; }
+#instel a.btn { display: flex; align-items: center; justify-content: center; text-decoration: none; color: inherit; }
+#instelsluit { background: transparent; border: 0; padding: 6px; }
+#instel .ico { filter: invert(1); }
+#dimlaag { position: fixed; inset: 0; z-index: 4; background: #000; pointer-events: none; opacity: 0; }

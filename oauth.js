@@ -21,9 +21,10 @@ function createOauth(d) {
   const codes = new Map();
   const usedCodes = new Map();
   const gstates = new Map();
+  const appCodes = new Map();   // one-time codes for the Android app (see googleCallback / appExchange)
   setInterval(() => {
     const now = Date.now();
-    for (const m of [txns, codes, gstates]) for (const [k, v] of m) if (v.exp < now) m.delete(k);
+    for (const m of [txns, codes, gstates, appCodes]) for (const [k, v] of m) if (v.exp < now) m.delete(k);
     for (const [k, v] of usedCodes) if (v.exp < now) usedCodes.delete(k);
   }, 60000).unref();
 
@@ -230,8 +231,11 @@ function createOauth(d) {
     if (link && !isAuthed(req)) return errPage(res, 'Sign in to the site first, then link your Google account.', 401);
     if (!link && !googleReady()) return errPage(res, 'No Google account is linked yet. Sign in with your password and link it under AI access.', 403);
     if (txnId && !txns.get(txnId)) return errPage(res, 'This sign-in link expired. Start the connection again from the AI app.');
+    // The Android app opens this in the system browser (Google refuses its WebView) with the challenge of a secret it keeps.
+    const appCh = url.searchParams.get('app') || '';
+    const app = /^[A-Za-z0-9_-]{43}$/.test(appCh) ? appCh : '';
     const state = rand(), verifier = rand(32), nonce = rand();
-    gstates.set(state, { link, authed: isAuthed(req), txn: txnId, verifier, nonce, exp: Date.now() + GSTATE_MS });
+    gstates.set(state, { link, authed: isAuthed(req), txn: txnId, verifier, nonce, app, exp: Date.now() + GSTATE_MS });
     const to = withParams(config.googleAuthUrl, {
       client_id: config.googleClientId, redirect_uri: origin + '/oauth/google/callback', response_type: 'code', scope: 'openid email',
       state, nonce, code_challenge: b64sha(verifier), code_challenge_method: 'S256', prompt: 'select_account',
@@ -277,8 +281,26 @@ function createOauth(d) {
       return redirect(res, '/#/connect', { 'Set-Cookie': clear });
     }
     if (!linked().some((i) => i.sub === identity.sub)) return fail('That Google account is not linked to this brain. Sign in with your password and link it under AI access.', 403);
+    if (st.app && !st.link) {
+      // The browser gets no session: it goes back to the app with a one-time code, which the app trades (with its secret) inside its own WebView.
+      const code = rand(32);
+      appCodes.set(code, { ch: st.app, exp: Date.now() + 60000 });
+      return redirect(res, 'jefke://login?code=' + code, { 'Set-Cookie': clear });
+    }
     const to = st.txn && txns.get(st.txn) ? '/oauth/authorize?txn=' + encodeURIComponent(st.txn) : '/';
     return redirect(res, to, { 'Set-Cookie': [sessionCookie(), clear] });
+  }
+
+  // POST from the app's WebView: code + verifier (form). Sets the session in the WebView only.
+  async function appExchange(req, res) {
+    if (!hit('ax:' + clientIp(req), 20, 600000)) throw bad('Too many attempts. Try again in a few minutes.', 429);
+    let raw = ''; for await (const c of req) { raw += c; if (raw.length > 2000) throw bad('Too large', 413); }
+    const f = new URLSearchParams(raw), code = f.get('code') || '', verifier = f.get('verifier') || '';
+    const e = appCodes.get(code); appCodes.delete(code);   // one try per code
+    if (!e || e.exp < Date.now() || !/^[A-Za-z0-9_-]{43,128}$/.test(verifier)) throw bad('Het inloggen is verlopen. Probeer het opnieuw.', 400);
+    const a = Buffer.from(b64sha(verifier)), b = Buffer.from(e.ch);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) throw bad('Het inloggen is niet gelukt.', 403);
+    return redirect(res, '/robot/', { 'Set-Cookie': sessionCookie() });
   }
 
   async function unlink(req, res) {
@@ -303,6 +325,7 @@ function createOauth(d) {
     if (p === '/oauth/token' || p === '/token') { await token(req, res); return true; }
     if (p === '/oauth/google/start') { googleStart(req, res, url); return true; }
     if (p === '/oauth/google/callback') { await googleCallback(req, res, url); return true; }
+    if (p === '/oauth/app-exchange') { if (req.method !== 'POST') throw bad('Use POST', 405); await appExchange(req, res); return true; }
     if (p === '/oauth/google/unlink') { if (req.method !== 'POST') throw bad('Use POST', 405); await unlink(req, res); return true; }
     return false;
   }

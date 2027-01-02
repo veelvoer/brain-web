@@ -195,7 +195,7 @@ async function track() {
 
 // ---------- listening: only after "hey Jefke" or a tap, for one request ----------
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-const HEAR = 4000, FOLLOW = 6000, CHAIN = 8;   // ms: nothing said after you called; how long you may reply without "hey Jefke"; most replies in a row (a television also talks)
+const HEAR = 4000, CHAIN = 8;   // ms: nothing said after you called; how long you may reply without "hey Jefke"; most replies in a row (a television also talks)
 // How long a silence means you are done (ms): short after a complete fixed request, long when the sentence is clearly not finished.
 const OPEN = /(?:^|\s)(?:en|of|maar|want|de|een|mijn|met|naar|voor|van|om|te|als|omdat|zoek|speel|euh|euhm|uh|uhm|ehm)$/i;
 const quiet = (t) => (OPEN.test(t) ? 1500 : JefLight.match(t) !== null || JefLink.match(t) || JefFast.sure(t) ? 350 : t.split(/\s+/).length < 3 ? 900 : 700);
@@ -249,7 +249,7 @@ function listen() {
 // He is done answering: for a few seconds you can just go on talking. Silence closes it, and then only "hey Jefke" or a tap counts again.
 function reply() {
   if (!running || paused || !SR || JefSleep.on || chain >= CHAIN) { chat = false; return void setTimeout(listen, 50); }
-  asked = performance.now(); follow = true; followEnd = asked + FOLLOW; listen();
+  asked = performance.now(); follow = true; followEnd = asked + JefInstel.follow(); listen();
 }
 const words = (t) => t.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ').split(/\s+/).filter(Boolean).join(' ');
 const echo = (t) => / /.test(words(t)) && (' ' + words(lastSaid)).endsWith(' ' + words(t));
@@ -316,7 +316,7 @@ function called(how) {
 // Made beforehand, so it sounds at once: two short rising tones.
 let pling = null;
 function beep() {
-  if (!actx) return;
+  if (!actx || !JefInstel.beepOn()) return;
   try {
     if (!pling) {
       const n = actx.sampleRate; pling = actx.createBuffer(1, Math.round(n * 0.15), n); const d = pling.getChannelData(0);
@@ -329,6 +329,7 @@ function beep() {
 
 // ---------- talking ----------
 let actx = null, gain = null;
+addEventListener('jef-instellingen', () => { if (gain) gain.gain.value = JefInstel.volume(); });   // the volume slider works mid-sentence
 const sources = new Set();   // sentences that are playing or planned
 const api = (body, signal) => fetch('/api/robot', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'brain' }, body: JSON.stringify(body), signal });
 const pcInfo = () => (JefNet.code ? { acties: JefNet.actions.map((a) => [a.id, a.label]), ...(JefNet.free ? { vrij: { term: JefNet.free.term, apps: JefNet.free.apps } } : {}) } : {});
@@ -359,7 +360,7 @@ function talker() {
   hush(); const id = talkId; let last = Promise.resolve(), endAt = 0, out = null;
   if (actx) {
     if (!analyser) { analyser = actx.createAnalyser(); analyser.fftSize = 256; levels = new Uint8Array(256); analyser.connect(actx.destination); }
-    out = gain = actx.createGain(); out.connect(analyser);
+    out = gain = actx.createGain(); out.gain.value = JefInstel.volume(); out.connect(analyser);
   }
   const played = () => (actx && endAt > actx.currentTime ? pause_((endAt - actx.currentTime + Math.min(0.25, actx.outputLatency || 0)) * 1000) : null);
   async function one(text, audio, buf, filler) {
@@ -381,7 +382,7 @@ function talker() {
     state = 'talk'; lastSaid = text; say(text + ' (gsm-stem: ' + why + ')'); warn('Gsm-stem: ' + why, 3000);   // never switch voices silently
     await new Promise((done) => {
       const t = setTimeout(done, 4000 + text.length * 110), u = new SpeechSynthesisUtterance(text);   // some phones never fire "end"
-      u.lang = 'nl-BE'; u.onend = u.onerror = () => { clearTimeout(t); done(); }; speechSynthesis.speak(u);
+      u.lang = 'nl-BE'; u.volume = JefInstel.volume(); u.onend = u.onerror = () => { clearTimeout(t); done(); }; speechSynthesis.speak(u);
     });
   }
   return {
@@ -479,7 +480,7 @@ async function ask(text) {
 // Hold his face to open it; it goes away by itself.
 let menuTimer = 0;
 const menu = (open) => { clearTimeout(menuTimer); $('menu').hidden = !open; if (open) menuTimer = setTimeout(() => menu(false), 8000); };
-for (const id of ['lichtknop', 'verbind', 'gezicht', 'nfc', 'pc', 'stem', 'meten']) $(id).addEventListener('click', () => menu(false));
+for (const id of ['lichtknop', 'verbind', 'gezicht', 'nfc', 'pc', 'stem', 'meten', 'instelknop']) $(id).addEventListener('click', () => menu(false));
 $('lichtknop').onclick = () => JefLight.act(JefLight.on ? 'uit' : 'aan');
 $('meten').onclick = () => JefSleep.measure();
 $('cam').addEventListener('click', () => menu(true));   // you see it switch

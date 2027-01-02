@@ -7,7 +7,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <link rel="manifest" href="manifest.webmanifest?v=1">
 <link rel="icon" href="app-192.png">
-<link rel="stylesheet" href="robot.css?v=18">
+<link rel="stylesheet" href="robot.css?v=20">
 <link rel="stylesheet" href="vision.css?v=2">
 <canvas id="c" aria-label="Gezicht van Jef"></canvas>
 <div id="licht" hidden></div>
@@ -24,7 +24,9 @@
   <button id="stem" data-i="mic">Leer mijn stem</button>
   <button id="stemweg" data-i="trash-2" hidden>Vergeet mijn stem</button>
   <button id="meten" data-i="activity">Meten</button>
+  <button id="instelknop" data-i="sliders-horizontal">Instellingen</button>
 </div>
+<div id="instel" role="dialog" aria-label="Instellingen" hidden></div>
 <button id="lampnu" data-i="lamp" hidden>Verbind mijn lamp</button>
 <div id="gpaneel" role="dialog" aria-label="Gezicht ontgrendelen" hidden>
   <h2>Gezicht ontgrendelen</h2>
@@ -88,11 +90,12 @@
 <script src="nfc.js?v=7"></script>
 <script src="vision.js?v=2"></script>
 <script src="fast.js?v=1"></script>
-<script src="sleep.js?v=9"></script>
+<script src="sleep.js?v=10"></script>
 <script src="stem.js?v=1"></script>
 <script src="wol.js?v=2"></script>
 <script src="light.js?v=2"></script>
 <script src="koppel.js?v=3"></script>
-<script src="robot.js?v=27"></script>
+<script src="instel.js?v=1"></script>
+<script src="robot.js?v=28"></script>
 <script src="auto.js?v=1"></script>
 </html>

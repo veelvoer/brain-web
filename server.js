@@ -384,6 +384,15 @@ const wol = ROBOT_SOCKET ? require('./wol').createWol({ bad, readBody, sendJson,
 // Read-only page with the owner's AI agents and their step plans (optional), see agents.js.
 const agents = process.env.AGENTS_HOME ? require('./agents').createAgents({ home: process.env.AGENTS_HOME, bad, sendJson }) : null;
 
+// The Android app (opt-in: APK_FILE, outside the repo). It is served behind the login and never from public/.
+const APK_FILE = process.env.APK_FILE || '';
+async function appApk(req, res) {
+  if (!isAuthed(req)) throw bad('Not signed in', 401);
+  let st = null; if (APK_FILE) { try { st = await fsp.stat(APK_FILE); } catch { st = null; } }
+  if (!st || !st.isFile()) throw bad('De app is nog niet klaar.', 404);
+  res.writeHead(200, { 'Content-Type': 'application/vnd.android.package-archive', 'Content-Length': st.size, 'Content-Disposition': 'attachment; filename="Jefke.apk"', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+  fs.createReadStream(APK_FILE).on('error', () => res.destroy()).pipe(res);
+}
 // Family tree (opt-in). The relations are private: they live in FAMILY_FILE (outside the repo), see deploy/family.example.json.
 const FAMILY_FILE = process.env.FAMILY_FILE || '';
 const FAMILY_KINDS = new Set(['partner', 'former', 'child', 'step']);
@@ -753,6 +762,7 @@ const server = http.createServer(async (req, res) => {
     if (cors(req, res, url.pathname)) return;
     if (oauth && (await oauth.handle(req, res, url))) return;
     if (url.pathname === '/mcp' || url.pathname.startsWith('/mcp/')) { if (!mcp) throw bad('MCP is not set up on this server yet.', 503); return await mcp.handle(req, res, url); }
+    if (url.pathname === '/app/Jefke.apk' && req.method === 'GET') return await appApk(req, res);
     if (url.pathname.startsWith('/api/')) {
       if (req.method !== 'GET' && req.method !== 'HEAD') csrfCheck(req);
       return await api(req, res, url);
